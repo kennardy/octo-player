@@ -13,17 +13,19 @@ permissions:
 
 jobs:
   build-ios:
-    runs-on: macos-26
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
-      - name: Show Xcode & Swift versions
+      - name: Select Xcode 26
         run: |
+          xcode="$(ls -d /Applications/Xcode_26*.app | sort -V | tail -n 1)"
+          test -d "$xcode"
+          sudo xcode-select -s "$xcode"
           xcodebuild -version
           swift --version
-          ls -d /Applications/Xcode*.app
 
       - name: Run OctoKit unit tests
         working-directory: ios
