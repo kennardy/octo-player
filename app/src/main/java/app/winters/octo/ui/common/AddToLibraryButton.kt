@@ -2,12 +2,9 @@ package app.winters.octo.ui.common
 
 import app.winters.octo.ui.family.SAVE
 import app.winters.octo.family.FamilyHub
-import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -125,7 +122,6 @@ private fun InstantHeart(
         val release = vm.showing(track.id)
         onStopOrDispose { release() }
     }
-    val stillOutside = phase != DownloadPhase.Done
     val failed = phase as? DownloadPhase.Failed
     Box(
         modifier
@@ -149,20 +145,6 @@ private fun InstantHeart(
             lit = liked,
             modifier = Modifier.size(iconSize),
         )
-        if (liked && stillOutside) {
-            val dotColor = when {
-                failed != null -> OctoColors.SignalOrange.copy(alpha = 0.85f)
-                phase != DownloadPhase.None -> OctoColors.Highlight.copy(alpha = if (calm) 0.85f else 0.9f)
-                else -> OctoColors.TextPrimary.copy(alpha = 0.45f)
-            }
-            Box(
-                Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(4.dp)
-                    .size(5.dp)
-                    .background(dotColor, CircleShape),
-            )
-        }
     }
 }
 

@@ -162,7 +162,6 @@ import app.winters.octo.desktop.player.libraryFormat
 import app.winters.octo.desktop.ratingOf
 import app.winters.octo.desktop.removeFromPlaylist
 import app.winters.octo.desktop.removeFromQueue
-import app.winters.octo.desktop.search.FetchPhase
 import app.winters.octo.desktop.settings.TablePrefs
 import app.winters.octo.server.serverTime
 import app.winters.octo.sort.SortOrder
@@ -900,15 +899,9 @@ private fun SongCell(
             }
             if (heartInTitle && (!outside || app.instantHearts) && app.isStarred(song)) {
                 Glyph(OctoIcons.Liked, size = IconSize.Inline - Space.Xxs, tint = OctoColors.TextSecondary, exact = true)
-                if (outside && app.instantHearts) {
-                    val fetches = app.fetches
-                    val phases by remember(fetches) { fetches?.phases ?: kotlinx.coroutines.flow.MutableStateFlow(emptyMap()) }.collectAsState()
-                    val landed = fetches?.landedId(song.id)
-                    val phase = phases[song.id] ?: FetchPhase.None
-                    if (landed == null && phase != FetchPhase.Done) {
-                        QuietDownloadDot(phase, OctoColors.TextSecondary)
-                    }
-                }
+            }
+            if (outside && app.instantHearts && heartInTitle) {
+                DownloadStatusRing(app, song, size = IconSize.Inline - Space.Xxs)
             }
             // A song that would not play this time says why on hover.
             if (failed != null) OctoTooltip(failed) { Glyph(OctoIcons.Info, size = IconSize.Inline - Space.Xxs, tint = OctoColors.SignalOrange, exact = true) }

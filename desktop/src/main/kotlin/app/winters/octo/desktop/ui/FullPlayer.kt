@@ -426,15 +426,18 @@ private fun PlayerColumn(
                     if (adding) {
                         FetchButton(app, song, 40.dp, IconSize.Prominent, tint = ink.copy(alpha = quiet), ink = ink)
                     } else if (isOutside(app, song) && app.instantHearts) {
-                        InstantHeartButton(
-                            app,
-                            song,
-                            size = 40.dp,
-                            iconSize = IconSize.Prominent,
-                            tint = ink.copy(alpha = quiet),
-                            likedTint = ink,
-                            ink = ink,
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            InstantHeartButton(
+                                app,
+                                song,
+                                size = 40.dp,
+                                iconSize = IconSize.Prominent,
+                                tint = ink.copy(alpha = quiet),
+                                likedTint = ink,
+                                ink = ink,
+                            )
+                            DownloadStatusRing(app, song, size = IconSize.Table)
+                        }
                     } else if (landed != null && isOutside(app, song)) {
                         // A song found online, now in the library: its library copy's heart.
                         val copy = song.copy(id = landed)

@@ -87,8 +87,8 @@ private struct AddButton: View {
         .accessibilityHint(note)
     }
 
-    /// Instant heart on an outside song: tapping likes/unlikes immediately and tracks the quiet
-    /// background download with a small subtle ring or dot beside the filled heart.
+    /// Instant heart on an outside song: tapping likes/unlikes immediately and downloads quietly
+    /// in the background. Clean heart with no dot clutter.
     @ViewBuilder
     private var instantHeart: some View {
         let fid = findId(serverId)
@@ -96,7 +96,6 @@ private struct AddButton: View {
         let phase = downloads.phase(serverId)
         let failed = isFailed(phase)
         let words = ink ?? palette.color(.textPrimary)
-        let stillOutside = phase != .done
         Button {
             var normalized = song
             normalized.id = serverId
@@ -107,26 +106,10 @@ private struct AddButton: View {
                 Task { await downloads.trackStarred(normalized) }
             }
         } label: {
-            ZStack(alignment: .bottomTrailing) {
-                IconView(liked ? .liked : .like, size: iconSize, color: liked ? (ink ?? palette.color(.highlight)) : words.opacity(quiet))
-                    .iconGlow(liked)
-                    .frame(width: size, height: size)
-                if liked && stillOutside {
-                    let dotColor: Color = if failed {
-                        palette.color(.cautionWords).opacity(0.85)
-                    } else if phase.state == .requested {
-                        (ink ?? palette.color(.highlight)).opacity(0.85)
-                    } else {
-                        words.opacity(0.45)
-                    }
-                    Circle()
-                        .fill(dotColor)
-                        .frame(width: 5, height: 5)
-                        .padding(3)
-                }
-            }
-            .frame(width: size, height: size)
-            .contentShape(Rectangle())
+            IconView(liked ? .liked : .like, size: iconSize, color: liked ? (ink ?? palette.color(.highlight)) : words.opacity(quiet))
+                .iconGlow(liked)
+                .frame(width: size, height: size)
+                .contentShape(Rectangle())
         }
         .buttonStyle(NoPress())
         .highPriorityGesture(LongPressGesture().onEnded { _ in explain() }, including: failed ? .all : .subviews)

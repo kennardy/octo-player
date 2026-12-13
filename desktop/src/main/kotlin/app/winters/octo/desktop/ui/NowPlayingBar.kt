@@ -246,6 +246,7 @@ private fun SongZone(app: AppState, song: Song?) {
         val face = song?.let { rememberSlotFace(it.id, phases[it.id] ?: FetchPhase.None, landed != null) }
         if (song != null && isOutside(app, song) && app.instantHearts) {
             InstantHeartButton(app, song, ControlHeight.M, IconSize.Toolbar, tint = OctoColors.TextPrimary)
+            DownloadStatusRing(app, song, size = IconSize.Inline)
         } else if (song != null && isOutside(app, song) && face != SlotFace.Settled) {
             FetchButton(app, song, ControlHeight.M, IconSize.Toolbar, tint = OctoColors.TextPrimary)
         } else if (song != null && landed != null && isOutside(app, song)) {

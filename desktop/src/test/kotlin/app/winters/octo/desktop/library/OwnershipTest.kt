@@ -39,6 +39,17 @@ class OwnershipTest {
     fun aLibrarySongIsNot() {
         assertFalse(isOutsideSong(mine, index, canFetch = true))
         assertFalse(isOutsideSong(mine.copy(isExternal = false), null, canFetch = true))
+        // A freshly landed library file carries path/created from the server, so it is
+        // recognized as owned even before the cached LibraryIndex refreshes.
+        val freshlyLanded = Song(
+            "513VlgjOZCLVNAgqYlIVur",
+            "Boom",
+            artist = "Nyck Caution",
+            path = "Nyck Caution/Boom/01-01 - Boom.flac",
+            created = "2026-12-13T18:52:53Z",
+            isExternal = false,
+        )
+        assertFalse(isOutsideSong(freshlyLanded, index, canFetch = true))
     }
 
     @Test

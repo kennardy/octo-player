@@ -2,10 +2,8 @@ package app.winters.octo.desktop.ui
 
 import app.winters.octo.ui.family.SAVE
 import app.winters.octo.ui.family.outsideActions
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
@@ -23,11 +21,10 @@ import androidx.compose.ui.unit.dp
 import app.winters.octo.design.ControlHeight
 import app.winters.octo.design.Glyph
 import app.winters.octo.design.IconSize
-import app.winters.octo.design.LocalReduceMotion
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoTooltip
-import app.winters.octo.design.Space
+import app.winters.octo.design.ProgressRing
 import app.winters.octo.design.hoverLift
 import app.winters.octo.desktop.AppState
 import app.winters.octo.desktop.library.LibraryIndex
@@ -186,34 +183,31 @@ fun InstantHeartButton(
                 size = iconSize,
                 tint = if (starred) likedTint else tint,
             )
-            if (starred && stillOutside) {
-                QuietDownloadDot(
-                    phase,
-                    ink,
-                    Modifier.align(Alignment.BottomEnd).padding(2.dp),
-                )
-            }
         }
     }
 }
 
-// Small quiet dot shown in the corner of a filled instant heart (or inline in
-// Favorites) while the outside song has not landed in the library yet.
+// Clean native progress ring shown separately from the heart (e.g. inline in
+// song title or player bar) while an outside song is actively downloading.
 @Composable
-fun QuietDownloadDot(phase: FetchPhase, ink: Color = OctoColors.TextSecondary, modifier: Modifier = Modifier) {
-    val running = phase.inFlight && !LocalReduceMotion.current && LocalWindowShown.current
-    val pulse by rememberSteppedPulse(0.45f, 900, running = running)
-    when {
-        phase.inFlight -> Box(
-            modifier.size(5.dp).background(ink.copy(alpha = 0.45f + 0.55f * pulse), CircleShape),
-        )
-        phase is FetchPhase.Failed -> Box(
-            modifier.size(5.dp).background(OctoColors.SignalOrange.copy(alpha = 0.85f), CircleShape),
-        )
-        phase == FetchPhase.None -> Box(
-            modifier.size(4.5.dp).background(ink.copy(alpha = 0.45f), CircleShape),
-        )
-        else -> Unit
+fun DownloadStatusRing(app: AppState, song: Song, size: Dp = IconSize.Inline) {
+    val fetches = app.fetches ?: return
+    val phases by fetches.phases.collectAsState()
+    if (fetches.landedId(song.id) != null) return
+    val phase = phases[song.id] ?: FetchPhase.None
+    if (!phase.inFlight) return
+    val fraction = (phase as? FetchPhase.Downloading)?.progress
+    val canFollow = app.downloads?.supported == true
+    val hint = if (canFollow) "${phaseText(phase)}. Press to follow it." else phaseText(phase)
+    OctoTooltip(hint) {
+        Box(
+            Modifier
+                .size(size)
+                .then(if (canFollow) Modifier.clickable { app.followDownload(song.id) } else Modifier),
+            contentAlignment = Alignment.Center,
+        ) {
+            ProgressRing(fraction, size = size)
+        }
     }
 }
 

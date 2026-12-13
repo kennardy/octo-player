@@ -13,6 +13,7 @@ import app.winters.octo.subsonic.Song
 fun isOutsideSong(song: Song, index: LibraryIndex?, canFetch: Boolean): Boolean = when {
     isOpenedFile(song.id) -> false
     song.isExternal -> true
+    !song.path.isNullOrBlank() || !song.created.isNullOrBlank() -> false
     else -> canFetch && index != null && !index.holds(song)
 }
 
