@@ -828,7 +828,7 @@ private fun SongRow(
         CompositionLocalProvider(LocalTabStops provides false) { Row(Modifier.fillMaxWidth().padding(horizontal = Space.M), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ColumnGap)) {
             shown.forEachIndexed { at, column ->
                 if (marks && at == markAt(shown)) {
-                    Box(Modifier.width(MarkWidth), contentAlignment = Alignment.Center) { LibraryMark(app, row.song, outside) }
+                    Box(Modifier.width(MarkWidth), contentAlignment = Alignment.Center) { LibraryMark(app, row.song, outside, favouriteShown = !heartInTitle) }
                 }
                 Box(cell(this, column), contentAlignment = if (specOf(column).endAligned) Alignment.CenterEnd else Alignment.CenterStart) {
                     // The keyboard's row shows its cut title whole.
@@ -906,7 +906,7 @@ private fun SongCell(
                     val landed = fetches?.landedId(song.id)
                     val phase = phases[song.id] ?: FetchPhase.None
                     if (landed == null && phase != FetchPhase.Done) {
-                        QuietDownloadDot(phase, OctoColors.TextSecondary, onFollow = { app.followDownload(song.id) })
+                        QuietDownloadDot(phase, OctoColors.TextSecondary)
                     }
                 }
             }

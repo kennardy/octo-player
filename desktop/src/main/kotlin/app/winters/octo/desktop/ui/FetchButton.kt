@@ -4,9 +4,8 @@ import app.winters.octo.ui.family.SAVE
 import app.winters.octo.ui.family.outsideActions
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
@@ -24,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import app.winters.octo.design.ControlHeight
 import app.winters.octo.design.Glyph
 import app.winters.octo.design.IconSize
+import app.winters.octo.design.LocalReduceMotion
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoTooltip
@@ -95,13 +95,14 @@ fun FetchButton(
     iconSize: Dp = IconSize.Transport,
     tint: Color = OctoColors.TextPrimary.copy(alpha = 0.7f),
     ink: Color = OctoColors.TextPrimary,
+    forceDownload: Boolean = false,
 ) {
     // A family member who saves songs rather than adding them gets a heart.
     if (outsideActions(app.family.me).addLabel != null) {
         SaveHeart(app, song, size, iconSize, tint)
         return
     }
-    if (app.instantHearts) {
+    if (!forceDownload && app.instantHearts) {
         InstantHeartButton(app, song, size, iconSize, tint, ink = ink)
         return
     }
@@ -121,7 +122,9 @@ fun FetchButton(
             Modifier
                 .size(size)
                 .hoverLift(CircleShape, clickable = canAsk || canFollow)
-                .clickable(enabled = canAsk || canFollow) { if (canAsk) fetches.request(song.id) else app.followDownload(song.id) }
+                .clickable(enabled = canAsk || canFollow) {
+                    if (canAsk) fetches.request(song.id, noFavorite = app.instantHearts) else app.followDownload(song.id)
+                }
                 .semantics {
                     contentDescription = "Add to your library"
                     stateDescription = phaseText(phase)
@@ -166,53 +169,50 @@ fun InstantHeartButton(
         starred -> "Remove from favorites"
         else -> "Add to favorites"
     }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.Xxs)) {
-        OctoTooltip(tooltip) {
-            Box(
-                Modifier
-                    .size(size)
-                    .hoverLift(CircleShape)
-                    .clickable { app.setStarred(listOf(target), !starred) }
-                    .semantics {
-                        contentDescription = if (starred) "Remove from favorites" else "Add to favorites"
-                        stateDescription = if (starred) "Favorite" else "Not favorite"
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                Glyph(
-                    if (starred) OctoIcons.Liked else OctoIcons.Like,
-                    size = iconSize,
-                    tint = if (starred) likedTint else tint,
+    OctoTooltip(tooltip) {
+        Box(
+            Modifier
+                .size(size)
+                .hoverLift(CircleShape)
+                .clickable { app.setStarred(listOf(target), !starred) }
+                .semantics {
+                    contentDescription = if (starred) "Remove from favorites" else "Add to favorites"
+                    stateDescription = if (starred) "Favorite" else "Not favorite"
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Glyph(
+                if (starred) OctoIcons.Liked else OctoIcons.Like,
+                size = iconSize,
+                tint = if (starred) likedTint else tint,
+            )
+            if (starred && stillOutside) {
+                QuietDownloadDot(
+                    phase,
+                    ink,
+                    Modifier.align(Alignment.BottomEnd).padding(2.dp),
                 )
             }
-        }
-        if (starred && stillOutside) {
-            QuietDownloadDot(phase, ink, onFollow = { app.followDownload(song.id) })
         }
     }
 }
 
-// Small quiet status indicator shown beside a filled instant heart while the
-// outside song is still downloading (or streaming after a failed fetch).
+// Small quiet dot shown in the corner of a filled instant heart (or inline in
+// Favorites) while the outside song has not landed in the library yet.
 @Composable
-fun QuietDownloadDot(phase: FetchPhase, ink: Color = OctoColors.TextSecondary, onFollow: (() -> Unit)? = null) {
+fun QuietDownloadDot(phase: FetchPhase, ink: Color = OctoColors.TextSecondary, modifier: Modifier = Modifier) {
+    val running = phase.inFlight && !LocalReduceMotion.current && LocalWindowShown.current
+    val pulse by rememberSteppedPulse(0.45f, 900, running = running)
     when {
-        phase.inFlight -> OctoTooltip(phaseText(phase)) {
-            Box(
-                Modifier
-                    .size(IconSize.Inline)
-                    .then(if (onFollow != null) Modifier.clickable(onClick = onFollow) else Modifier),
-                contentAlignment = Alignment.Center,
-            ) {
-                FetchRing(phase, IconSize.Inline - Space.Xxs, ink)
-            }
-        }
-        phase is FetchPhase.Failed -> OctoTooltip(phaseText(phase)) {
-            Box(Modifier.size(6.dp).background(OctoColors.SignalOrange.copy(alpha = 0.75f), CircleShape))
-        }
-        phase == FetchPhase.None -> OctoTooltip("Not in your library yet") {
-            Box(Modifier.size(5.dp).background(ink.copy(alpha = 0.45f), CircleShape))
-        }
+        phase.inFlight -> Box(
+            modifier.size(5.dp).background(ink.copy(alpha = 0.45f + 0.55f * pulse), CircleShape),
+        )
+        phase is FetchPhase.Failed -> Box(
+            modifier.size(5.dp).background(OctoColors.SignalOrange.copy(alpha = 0.85f), CircleShape),
+        )
+        phase == FetchPhase.None -> Box(
+            modifier.size(4.5.dp).background(ink.copy(alpha = 0.45f), CircleShape),
+        )
         else -> Unit
     }
 }
@@ -245,12 +245,12 @@ private fun SaveHeart(app: AppState, song: Song, size: Dp, iconSize: Dp, tint: C
 // the library, and for one that is not, a quiet "+" that adds it. Once
 // the "+" has brought the song in, the row has the lit check too.
 @Composable
-fun LibraryMark(app: AppState, song: Song, outside: Boolean) {
+fun LibraryMark(app: AppState, song: Song, outside: Boolean, favouriteShown: Boolean = false) {
     val fetches = app.fetches
     val phases by remember(fetches) { fetches?.phases ?: MutableStateFlow(emptyMap()) }.collectAsState()
     val face = rememberSlotFace(song.id, phases[song.id] ?: FetchPhase.None, landed = true)
     if (outside && face != SlotFace.Settled) {
-        FetchButton(app, song, ControlHeight.S, IconSize.Table, tint = OctoColors.TextMuted)
+        FetchButton(app, song, ControlHeight.S, IconSize.Table, tint = OctoColors.TextMuted, forceDownload = favouriteShown)
     } else {
         OctoTooltip("In your library") {
             Box(

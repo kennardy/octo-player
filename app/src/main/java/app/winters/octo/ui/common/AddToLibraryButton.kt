@@ -4,9 +4,8 @@ import app.winters.octo.ui.family.SAVE
 import app.winters.octo.family.FamilyHub
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
@@ -128,47 +127,41 @@ private fun InstantHeart(
     }
     val stillOutside = phase != DownloadPhase.Done
     val failed = phase as? DownloadPhase.Failed
-    Row(
-        modifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    Box(
+        modifier
+            .size(size)
+            .combinedClickable(
+                interactionSource = null,
+                indication = null,
+                role = Role.Button,
+                onLongClickLabel = failed?.let { "Why" },
+                onLongClick = failed?.let { { vm.explain(it.reason) } },
+            ) { vm.toggleInstantHeart(track) }
+            .semantics {
+                contentDescription = if (liked) "Remove from Liked songs" else "Add to Liked songs"
+                stateDescription = if (liked) "Liked" else "Not liked"
+            },
+        contentAlignment = Alignment.Center,
     ) {
-        Box(
-            Modifier
-                .size(size)
-                .combinedClickable(
-                    interactionSource = null,
-                    indication = null,
-                    role = Role.Button,
-                    onLongClickLabel = failed?.let { "Why" },
-                    onLongClick = failed?.let { { vm.explain(it.reason) } },
-                ) { vm.toggleInstantHeart(track) }
-                .semantics {
-                    contentDescription = if (liked) "Remove from Liked songs" else "Add to Liked songs"
-                    stateDescription = if (liked) "Liked" else "Not liked"
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            GlowIcon(
-                painterResource(if (liked) OctoIcons.Liked else OctoIcons.Like),
-                tint = if (liked) OctoColors.Highlight else OctoColors.TextPrimary.copy(alpha = 0.6f),
-                lit = liked,
-                modifier = Modifier.size(iconSize),
-            )
-        }
+        GlowIcon(
+            painterResource(if (liked) OctoIcons.Liked else OctoIcons.Like),
+            tint = if (liked) OctoColors.Highlight else OctoColors.TextPrimary.copy(alpha = 0.6f),
+            lit = liked,
+            modifier = Modifier.size(iconSize),
+        )
         if (liked && stillOutside) {
-            val dotSize = (iconSize * 0.55f).coerceAtLeast(12.dp)
-            when {
-                phase != DownloadPhase.None && failed == null -> {
-                    DownloadRing(phase, calm, Modifier.size(dotSize))
-                }
-                failed != null -> {
-                    Box(Modifier.size(6.dp).background(OctoColors.SignalOrange.copy(alpha = 0.75f), CircleShape))
-                }
-                else -> {
-                    Box(Modifier.size(5.dp).background(OctoColors.TextPrimary.copy(alpha = 0.45f), CircleShape))
-                }
+            val dotColor = when {
+                failed != null -> OctoColors.SignalOrange.copy(alpha = 0.85f)
+                phase != DownloadPhase.None -> OctoColors.Highlight.copy(alpha = if (calm) 0.85f else 0.9f)
+                else -> OctoColors.TextPrimary.copy(alpha = 0.45f)
             }
+            Box(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(4.dp)
+                    .size(5.dp)
+                    .background(dotColor, CircleShape),
+            )
         }
     }
 }

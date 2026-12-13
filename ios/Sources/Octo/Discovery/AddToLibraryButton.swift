@@ -97,46 +97,41 @@ private struct AddButton: View {
         let failed = isFailed(phase)
         let words = ink ?? palette.color(.textPrimary)
         let stillOutside = phase != .done
-        HStack(spacing: 3) {
-            Button {
-                var normalized = song
-                normalized.id = serverId
-                let sourceId = session.inUse?.sourceId ?? ""
-                let track = normalized.toFind(sourceId: sourceId, now: epochNowMs()).asTrack
-                let nowLiked = actions.state.data.likes.toggleExternal(track)
-                if nowLiked {
-                    Task { await downloads.trackStarred(normalized) }
-                }
-            } label: {
+        Button {
+            var normalized = song
+            normalized.id = serverId
+            let sourceId = session.inUse?.sourceId ?? ""
+            let track = normalized.toFind(sourceId: sourceId, now: epochNowMs()).asTrack
+            let nowLiked = actions.state.data.likes.toggleExternal(track)
+            if nowLiked {
+                Task { await downloads.trackStarred(normalized) }
+            }
+        } label: {
+            ZStack(alignment: .bottomTrailing) {
                 IconView(liked ? .liked : .like, size: iconSize, color: liked ? (ink ?? palette.color(.highlight)) : words.opacity(quiet))
                     .iconGlow(liked)
                     .frame(width: size, height: size)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(NoPress())
-            .highPriorityGesture(LongPressGesture().onEnded { _ in explain() }, including: failed ? .all : .subviews)
-            .accessibilityLabel(liked ? "Remove from Liked songs" : "Add to Liked songs")
-            .accessibilityValue(liked ? "Liked" : "Not liked")
-
-            if liked && stillOutside {
-                let dotSize = max(iconSize * 0.55, 12)
-                if phase.state == .requested {
-                    DownloadRing(phase: phase, calm: calm, ink: ink)
-                        .frame(width: dotSize, height: dotSize)
-                        .onTapGesture {
-                            if downloads.keepsLog { router.showServerDownloads(songId: serverId) }
-                        }
-                } else if failed {
+                if liked && stillOutside {
+                    let dotColor: Color = if failed {
+                        palette.color(.cautionWords).opacity(0.85)
+                    } else if phase.state == .requested {
+                        (ink ?? palette.color(.highlight)).opacity(0.85)
+                    } else {
+                        words.opacity(0.45)
+                    }
                     Circle()
-                        .fill(palette.color(.cautionWords).opacity(0.8))
-                        .frame(width: 6, height: 6)
-                } else {
-                    Circle()
-                        .fill(words.opacity(0.45))
+                        .fill(dotColor)
                         .frame(width: 5, height: 5)
+                        .padding(3)
                 }
             }
+            .frame(width: size, height: size)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(NoPress())
+        .highPriorityGesture(LongPressGesture().onEnded { _ in explain() }, including: failed ? .all : .subviews)
+        .accessibilityLabel(liked ? "Remove from Liked songs" : "Add to Liked songs")
+        .accessibilityValue(liked ? "Liked" : "Not liked")
         .onAppear { release = downloads.showing(serverId) }
         .onDisappear {
             release?()
