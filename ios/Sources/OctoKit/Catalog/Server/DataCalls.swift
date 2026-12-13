@@ -241,7 +241,11 @@ struct FullPlaylists: Decodable {
 
 extension SubsonicClient {
     /// Stars songs for the signed-in user, several in one call.
-    public func star(songIds: [String]) async throws { try await call("star", songIds.map { ("id", $0) }) }
+    public func star(songIds: [String], noFavorite: Bool = false) async throws {
+        var params = songIds.map { ("id", $0) }
+        if noFavorite { params.append((octoNoFavoriteParam, "1")) }
+        try await call("star", params)
+    }
     public func unstar(songIds: [String]) async throws { try await call("unstar", songIds.map { ("id", $0) }) }
     /// Stars whole albums. On Octo an album found online is downloaded.
     public func star(albumIds: [String]) async throws { try await call("star", albumIds.map { ("albumId", $0) }) }

@@ -208,14 +208,18 @@ final class Downloads {
     /// Whether the app is in front. The server is asked less often while it is not.
     func setForeground(_ front: Bool) { tracker.foreground = front }
 
+    /// Called right before a landed find is adopted into the library, so an instant heart moves
+    /// atomically onto the new library track without flickering.
+    var onAdopt: (@MainActor (String, String) async -> Void)?
+
     /// Adds a song found online the way this account adds one: asks the server to download it,
     /// saves it to Family's Saved, or asks nothing and says why. A download that failed is asked
     /// for again the same way.
-    func addOutside(_ song: Song, announceError: Bool = true) async -> DownloadAskResult {
+    func addOutside(_ song: Song, noFavorite: Bool = false, announceError: Bool = true) async -> DownloadAskResult {
         let add = outsideAdd()
         switch outsideRoute(add) {
         case .askDownload:
-            let result = await requestResult(OutsideDownloadOk(), song)
+            let result = await requestResult(OutsideDownloadOk(), song, noFavorite: noFavorite)
             if !result.asked, announceError, let error = result.error {
                 announce("Could not add \"\(song.title)\": \(error)", false)
             }
@@ -244,7 +248,7 @@ final class Downloads {
 
     /// Asks the server to download one find, returning whether it was asked and any plain error.
     /// An account whose add does not download is never asked for one: the answer says why.
-    func requestResult(_ ok: OutsideDownloadOk, _ song: Song) async -> DownloadAskResult {
+    func requestResult(_ ok: OutsideDownloadOk, _ song: Song, noFavorite: Bool = false) async -> DownloadAskResult {
         guard song.isExternal else { return DownloadAskResult(asked: false, error: nil) }
         let add = outsideAdd()
         guard mayDownloadOutside(add) else {
@@ -256,7 +260,7 @@ final class Downloads {
         var normalized = song
         normalized.id = findServerId(song.id)
         do {
-            try await client.star(songId: normalized.id)
+            try await client.star(songId: normalized.id, noFavorite: noFavorite)
         } catch {
             return DownloadAskResult(asked: false, error: userMessage(error))
         }
@@ -267,6 +271,19 @@ final class Downloads {
         tracker.retry(normalized.id)
         follow()
         return DownloadAskResult(asked: true, error: nil)
+    }
+
+    /// Tracks a background download already started by an instant-heart `rest/star` without
+    /// sending a duplicate star request.
+    func trackStarred(_ song: Song) async {
+        guard mayDownloadOutside(outsideAdd()), let source = sourceInUse else { return }
+        var normalized = song
+        normalized.id = findServerId(song.id)
+        await keep([normalized], source: source, requestedAt: epochNowMs())
+        arrivals.askedSong(normalized.id, title: normalized.title)
+        onAsk?()
+        tracker.retry(normalized.id)
+        follow()
     }
 
     /// Asks the server to download a whole album found online, returning whether it was asked and
@@ -555,13 +572,14 @@ final class Downloads {
         await sync.takeInSong(libraryId)
     }
 
-    /// Links a find to the library song it became. Downloading is not liking, so the song is not
-    /// hearted; that stays the listener's call.
+    /// Links a find to the library song it became. When the find was starred via instant hearts,
+    /// carry the heart over atomically before adopting.
     fileprivate func adopt(_ serverId: String, _ trackId: String) async {
         let store = library.store
         guard let find = try? await store.find(findId(serverId)), find.adoptedId.isEmpty,
               (try? await store.track(trackId)) != nil
         else { return }
+        await onAdopt?(serverId, trackId)
         try? await store.adopt(find.id, trackId: trackId)
         await reload()
     }

@@ -40,6 +40,8 @@ final class ListeningSync {
     private let ratings = SerialWork()
     /// Plays still being written and noted, so a switch can wait for them.
     private let notes = PlayNotes()
+    /// Called on reconcile with external (`isExternal`) starred songs when `octoInstantHearts` is on.
+    var onExternalStars: (@MainActor ([Song], String) -> Void)?
 
     init(session: Session, library: Library, sync: ServerSync) {
         self.session = session
@@ -149,6 +151,10 @@ final class ListeningSync {
     private func reconcile(_ server: ServerInUse, _ copies: [ServerCopy]) async {
         // Without the server's stars as they are now, nothing can be decided.
         guard let starred = try? await server.client.starred().song else { return }
+        if let onExternalStars {
+            let ext = session.instantHearts ? starred.filter(\.isExternal) : []
+            onExternalStars(ext, server.sourceId)
+        }
         let store = library.store
         // Nor without what both sides last agreed on: a record that cannot be read is not an empty one.
         guard let synced = try? await store.syncMarks(.syncedStars, owner: server.account) else { return }

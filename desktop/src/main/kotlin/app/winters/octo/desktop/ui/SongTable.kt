@@ -162,6 +162,7 @@ import app.winters.octo.desktop.player.libraryFormat
 import app.winters.octo.desktop.ratingOf
 import app.winters.octo.desktop.removeFromPlaylist
 import app.winters.octo.desktop.removeFromQueue
+import app.winters.octo.desktop.search.FetchPhase
 import app.winters.octo.desktop.settings.TablePrefs
 import app.winters.octo.server.serverTime
 import app.winters.octo.sort.SortOrder
@@ -236,6 +237,7 @@ fun SongTable(
     // song outside it is listed, for a list that songs found online join
     // later, so its columns do not move when they do.
     marksAlways: Boolean = false,
+    showMarks: Boolean = true,
     // A line among the rows, on their columns, and rows that hold the places
     // of songs still to come.
     note: TableNote? = null,
@@ -272,7 +274,7 @@ fun SongTable(
     // Songs found online, not in the library. A list that has any says, on
     // every row, which songs are in the library and which are not.
     val outside = rememberOutside(app, songs)
-    val marks = marksAlways || outside.isNotEmpty()
+    val marks = showMarks && (marksAlways || outside.isNotEmpty())
 
     fun picked(): List<Song> = selection.of(rows).map(TableRow::song)
     fun playFrom(key: String) {
@@ -896,7 +898,18 @@ private fun SongCell(
             MarkedTitle(song, DesktopType.tableTitle, Modifier.weight(1f, fill = false)) { title ->
                 CutTxt(song.title, DesktopType.tableTitle, if (failed != null) muted else OctoColors.TextPrimary, title)
             }
-            if (heartInTitle && !outside && app.isStarred(song)) Glyph(OctoIcons.Liked, size = IconSize.Inline - Space.Xxs, tint = OctoColors.TextSecondary, exact = true)
+            if (heartInTitle && (!outside || app.instantHearts) && app.isStarred(song)) {
+                Glyph(OctoIcons.Liked, size = IconSize.Inline - Space.Xxs, tint = OctoColors.TextSecondary, exact = true)
+                if (outside && app.instantHearts) {
+                    val fetches = app.fetches
+                    val phases by remember(fetches) { fetches?.phases ?: kotlinx.coroutines.flow.MutableStateFlow(emptyMap()) }.collectAsState()
+                    val landed = fetches?.landedId(song.id)
+                    val phase = phases[song.id] ?: FetchPhase.None
+                    if (landed == null && phase != FetchPhase.Done) {
+                        QuietDownloadDot(phase, OctoColors.TextSecondary, onFollow = { app.followDownload(song.id) })
+                    }
+                }
+            }
             // A song that would not play this time says why on hover.
             if (failed != null) OctoTooltip(failed) { Glyph(OctoIcons.Info, size = IconSize.Inline - Space.Xxs, tint = OctoColors.SignalOrange, exact = true) }
             // A FLAC being looked for: a ring, filling once it downloads.
@@ -921,17 +934,32 @@ private fun SongCell(
         SongColumn.Format -> if (!outside) Txt(formatLabel(PlayFormat(libraryFormat(song), null)).orEmpty(), numbers, muted)
         SongColumn.Bpm -> Txt(song.bpm?.takeIf { it > 0 }?.toString().orEmpty(), numbers, muted, align = TextAlign.End)
         SongColumn.Size -> Txt(song.size?.takeIf { it > 0 }?.let { sizeText(it) }.orEmpty(), numbers, muted, align = TextAlign.End)
-        SongColumn.Favourite -> if (!outside) {
-            val starred = app.isStarred(song)
-            if (starred || hovered) {
-                IconAction(
-                    if (starred) OctoIcons.Liked else OctoIcons.Like,
-                    if (starred) "Remove from favorites" else "Add to favorites",
-                    { app.setStarred(listOf(song), !starred) },
-                    size = ControlHeight.S,
-                    iconSize = IconSize.Table,
-                    tint = if (starred) OctoColors.TextSecondary else muted,
-                )
+        SongColumn.Favourite -> if (!outside || app.instantHearts) {
+            if (outside && app.instantHearts) {
+                val starred = app.isStarred(song)
+                if (starred || hovered) {
+                    InstantHeartButton(
+                        app,
+                        song,
+                        size = ControlHeight.S,
+                        iconSize = IconSize.Table,
+                        tint = muted,
+                        likedTint = OctoColors.TextSecondary,
+                        ink = OctoColors.TextSecondary,
+                    )
+                }
+            } else {
+                val starred = app.isStarred(song)
+                if (starred || hovered) {
+                    IconAction(
+                        if (starred) OctoIcons.Liked else OctoIcons.Like,
+                        if (starred) "Remove from favorites" else "Add to favorites",
+                        { app.setStarred(listOf(song), !starred) },
+                        size = ControlHeight.S,
+                        iconSize = IconSize.Table,
+                        tint = if (starred) OctoColors.TextSecondary else muted,
+                    )
+                }
             }
         }
         SongColumn.Length -> Txt(lengthText(app.realSeconds(song) ?: song.duration), numbers, muted, align = TextAlign.End)

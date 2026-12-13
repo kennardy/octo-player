@@ -361,6 +361,8 @@ class SaveCurrentIdTest {
             "LikeStore.likedAmong" to "a read of either id",
             "LikeStore.isLiked" to "a read of either id",
             "LikeStore.ownedArrived" to "SongIds.song, one hold",
+            "LikeStore.externalArrived" to "SongIds.song, one hold",
+            "LikeStore.unlikeExternal" to "not a library id: a find's",
             "PlayStore.record" to "SongIds.song, one hold",
             "PlayStore.started" to "ListeningSync resolves; ListenBrainz reads the playing song",
             "RatingStore.rate" to "SongIds.song, one hold",

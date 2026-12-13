@@ -252,6 +252,7 @@ private fun SongActionsPage(
         playlistAdds = vm.playlistAdds,
         discoveryRadio = radio && discoveryRadioAvailable,
         fixSong = fixRequest != null,
+        instantHearts = vm.instantHearts,
     )
     // A family member whose songs are saved rather than added.
     val saves = vm.family.outside.addLabel != null
@@ -292,7 +293,7 @@ private fun SongActionsPage(
                         DownloadState.None, DownloadState.Requested -> OctoIcons.AddToLibrary
                         DownloadState.Done -> OctoIcons.Check
                     }
-                    GlassMenuAction(icon, downloadLabel(download), enabled = download == DownloadState.None, onClick = { vm.download(song) })
+                    GlassMenuAction(icon, downloadLabel(download), enabled = download == DownloadState.None, onClick = { vm.download(song, noFavorite = vm.instantHearts) })
                 }
                 SongAction.RequestCopy -> GlassMenuAction(OctoIcons.Download, REQUEST_A_COPY, opensPage = true, onClick = {
                     state.close()
@@ -350,7 +351,7 @@ private fun SongActionsPage(
                 SongAction.Like -> GlassMenuAction(
                     if (isLiked) OctoIcons.Liked else OctoIcons.Like,
                     if (isLiked) "Remove from Liked songs" else "Add to Liked songs",
-                    onClick = { vm.toggleLike(trackId) },
+                    onClick = { vm.toggleLike(trackId, song) },
                 )
                 SongAction.Rate -> GlassMenuAction(
                     if (song.rating > 0) OctoIcons.StarFilled else OctoIcons.Star,

@@ -110,6 +110,7 @@ import app.winters.octo.desktop.ui.PlayButton
 import app.winters.octo.desktop.ui.PlayScale
 import app.winters.octo.desktop.ui.PlayTarget
 import app.winters.octo.desktop.ui.LiveCover
+import app.winters.octo.desktop.ui.InstantHeartButton
 import app.winters.octo.desktop.ui.OnAirButton
 import app.winters.octo.desktop.ui.LiveLine
 import app.winters.octo.desktop.ui.LiveLineupList
@@ -647,7 +648,19 @@ private fun LiveMore(state: PlayerState, actions: MiniActions, quiet: Float = 1f
 private fun Heart(app: AppState, state: PlayerState, quiet: Float = 1f) {
     val song = state.current?.song ?: return
     state.live?.let { live -> return OnAirButton(app, live, ControlHeight.S, IconSize.Toolbar, OctoColors.TextPrimary, quiet) }
-    if (isOpenedFile(song.id) || isOutside(app, song)) return
+    if (isOpenedFile(song.id)) return
+    if (isOutside(app, song)) {
+        if (!app.instantHearts) return
+        InstantHeartButton(
+            app,
+            song,
+            size = ControlHeight.S,
+            iconSize = IconSize.Toolbar,
+            tint = OctoColors.TextPrimary.copy(alpha = quiet),
+            likedTint = OctoColors.TextPrimary,
+        )
+        return
+    }
     val starred = app.isStarred(song)
     IconAction(
         if (starred) OctoIcons.Liked else OctoIcons.Like,

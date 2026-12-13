@@ -61,12 +61,19 @@ class LikeStore @Inject constructor(
     private val db: CatalogDatabase,
     private val ids: SongIds,
     private val owned: OwnedFinds = OwnedFinds(),
+    private val externalStars: app.winters.octo.discovery.ExternalStars = app.winters.octo.discovery.ExternalStars(),
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     // Whether one song is liked, as it changes.
     fun likedFlow(trackId: String): Flow<Boolean> =
-        if (isFind(trackId)) owned.liked.map { trackId in it }.distinctUntilChanged() else userDao.likedFlow(trackId).distinctUntilChanged()
+        if (isFind(trackId)) {
+            combine(owned.liked, externalStars.ids) { ownedIds, extIds ->
+                trackId in ownedIds || trackId in extIds
+            }.distinctUntilChanged()
+        } else {
+            userDao.likedFlow(trackId).distinctUntilChanged()
+        }
 
     // Which of these songs are liked, as that changes, asked about 900 at a
     // time.
@@ -82,10 +89,13 @@ class LikeStore @Inject constructor(
                 .map { chunks.flatMapTo(HashSet()) { userDao.shownLikedAmong(it) } }
         }
         if (finds.isEmpty()) return shown.distinctUntilChanged()
-        return combine(shown, owned.liked) { mine, hearts -> mine + finds.filter { it in hearts } }.distinctUntilChanged()
+        return combine(shown, owned.liked, externalStars.ids) { mine, hearts, extHearts ->
+            mine + finds.filter { it in hearts || it in extHearts }
+        }.distinctUntilChanged()
     }
 
-    suspend fun isLiked(trackId: String): Boolean = if (isFind(trackId)) trackId in owned.liked.value else userDao.isLiked(trackId)
+    suspend fun isLiked(trackId: String): Boolean =
+        if (isFind(trackId)) trackId in owned.liked.value || externalStars.contains(trackId) else userDao.isLiked(trackId)
 
     // An owned song (`findId`) is in the library now as `trackId`: a heart it
     // had is put on the library song, which the server already stars.
@@ -97,6 +107,43 @@ class LikeStore @Inject constructor(
             val track = catalog.track(id) ?: return@write
             userDao.like(LikedTrackEntity(id, track.relinkKey, System.currentTimeMillis()))
         }
+    }
+
+    // An instant-hearted external song (`findId`) landed in the library as `trackId`:
+    // move its heart atomically into `liked_track` and drop the provisional external row.
+    suspend fun externalArrived(findId: String, trackId: String) {
+        if (externalStars.remove(findId) == null) return
+        ids.write {
+            val id = ids.song(trackId)
+            if (userDao.isLiked(id)) return@write
+            val track = catalog.track(id) ?: return@write
+            userDao.like(LikedTrackEntity(id, track.relinkKey, System.currentTimeMillis()))
+        }
+    }
+
+    // Toggles an instant heart on an outside song (optimistic update + server star/unstar).
+    // Returns true when newly liked, false when unliked.
+    fun toggleInstantHeart(track: app.winters.octo.catalog.TrackEntity): Boolean {
+        val nowLiked = if (externalStars.contains(track.id)) {
+            externalStars.remove(track.id)
+            false
+        } else {
+            externalStars.add(track)
+            true
+        }
+        listening.likeChanged(track.id, nowLiked)
+        return nowLiked
+    }
+
+    fun unlikeExternal(trackId: String, removed: (app.winters.octo.catalog.TrackEntity) -> Unit) {
+        val prev = externalStars.remove(trackId) ?: return
+        listening.likeChanged(trackId, liked = false)
+        removed(prev)
+    }
+
+    fun restoreExternal(track: app.winters.octo.catalog.TrackEntity) {
+        externalStars.add(track)
+        listening.likeChanged(track.id, liked = true)
     }
 
     // A count that moves on every change of the likes, and once at first.

@@ -216,6 +216,7 @@ fun FavouritesPage(app: AppState, visit: Visit) {
                     listOf(SongColumn.Number, SongColumn.Title, SongColumn.Artist, SongColumn.Album, SongColumn.Length),
                     list,
                     id = "favourites",
+                    showMarks = !app.instantHearts,
                     empty = {
                         if (query.filters && all.isNotEmpty()) NoMatches { filter(query.cleared()) }
                         else NothingHere("No favorite songs yet", "Right-click a song and pick Add to favorites.")

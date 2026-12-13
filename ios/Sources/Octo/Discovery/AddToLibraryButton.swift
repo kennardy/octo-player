@@ -30,13 +30,20 @@ private struct AddButton: View {
     @Environment(Downloads.self) private var downloads
     @Environment(Router.self) private var router
     @Environment(Accounts.self) private var accounts
+    @Environment(LibraryActions.self) private var actions
+    @Environment(Session.self) private var session
     @Environment(\.octoReduceMotion) private var calm
     @State private var release: (@Sendable () -> Void)?
 
     var body: some View {
         switch accounts.family.outside.add {
         case .save: saveHeart
-        case .download: addButton
+        case .download:
+            if session.instantHearts {
+                instantHeart
+            } else {
+                addButton
+            }
         case .none: foundOnline
         }
     }
@@ -78,6 +85,67 @@ private struct AddButton: View {
         .buttonStyle(NoPress())
         .accessibilityLabel("Found online")
         .accessibilityHint(note)
+    }
+
+    /// Instant heart on an outside song: tapping likes/unlikes immediately and tracks the quiet
+    /// background download with a small subtle ring or dot beside the filled heart.
+    @ViewBuilder
+    private var instantHeart: some View {
+        let fid = findId(serverId)
+        let liked = actions.state.likedIds.contains(fid)
+        let phase = downloads.phase(serverId)
+        let failed = isFailed(phase)
+        let words = ink ?? palette.color(.textPrimary)
+        let stillOutside = phase != .done
+        HStack(spacing: 3) {
+            Button {
+                var normalized = song
+                normalized.id = serverId
+                let sourceId = session.inUse?.sourceId ?? ""
+                let track = normalized.toFind(sourceId: sourceId, now: epochNowMs()).asTrack
+                let nowLiked = actions.state.data.likes.toggleExternal(track)
+                if nowLiked {
+                    Task { await downloads.trackStarred(normalized) }
+                }
+            } label: {
+                IconView(liked ? .liked : .like, size: iconSize, color: liked ? (ink ?? palette.color(.highlight)) : words.opacity(quiet))
+                    .iconGlow(liked)
+                    .frame(width: size, height: size)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(NoPress())
+            .highPriorityGesture(LongPressGesture().onEnded { _ in explain() }, including: failed ? .all : .subviews)
+            .accessibilityLabel(liked ? "Remove from Liked songs" : "Add to Liked songs")
+            .accessibilityValue(liked ? "Liked" : "Not liked")
+
+            if liked && stillOutside {
+                let dotSize = max(iconSize * 0.55, 12)
+                if phase.state == .requested {
+                    DownloadRing(phase: phase, calm: calm, ink: ink)
+                        .frame(width: dotSize, height: dotSize)
+                        .onTapGesture {
+                            if downloads.keepsLog { router.showServerDownloads(songId: serverId) }
+                        }
+                } else if failed {
+                    Circle()
+                        .fill(palette.color(.cautionWords).opacity(0.8))
+                        .frame(width: 6, height: 6)
+                } else {
+                    Circle()
+                        .fill(words.opacity(0.45))
+                        .frame(width: 5, height: 5)
+                }
+            }
+        }
+        .onAppear { release = downloads.showing(serverId) }
+        .onDisappear {
+            release?()
+            release = nil
+        }
+        .onChange(of: serverId) { _, id in
+            release?()
+            release = downloads.showing(id)
+        }
     }
 
     @ViewBuilder

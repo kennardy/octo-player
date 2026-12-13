@@ -76,6 +76,7 @@ public func songActions(
     find: Bool, radio: Bool, share: Bool = false, offline: Bool = false, place: MenuPlace = MenuPlace(), phone: Bool = false,
     lastPlaylist: Bool = false, upgrade: Bool = false, findSongs: Bool = false, disk: Bool = false, requestCopy: Bool = false,
     removeFromMine: Bool = false, findsToPlaylists: Bool = false, discoveryRadio: Bool = false, fixSong: Bool = false,
+    instantHearts: Bool = false,
     outsideAdd: OutsideAdd = .download, savesOutside: Bool = true
 ) -> [SongAction] {
     var out: [SongAction] = [.playNext, .addToQueue]
@@ -90,6 +91,7 @@ public func songActions(
         }
         if place.inPlaylist { out.append(.removeFromPlaylist) }
         if place.selectable { out.append(.select) }
+        if instantHearts && outsideAdd == .download { out.append(.like) }
     } else {
         if lastPlaylist { out.append(.addToLastPlaylist) }
         out.append(.addToPlaylist)

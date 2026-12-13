@@ -45,7 +45,7 @@ final class LibraryState {
     var online: Bool { data.connectivity.online }
 
     /// Every liked song, by library id.
-    var likedIds: Set<String> { data.likes.liked }
+    var likedIds: Set<String> { data.likes.allLiked }
     var favoriteAlbumIds: Set<String> { data.favorites.albums }
     var favoriteArtistIds: Set<String> { data.favorites.artists }
     /// Home's pins, in row order.

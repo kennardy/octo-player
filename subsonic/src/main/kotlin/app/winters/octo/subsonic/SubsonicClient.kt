@@ -765,7 +765,11 @@ class SubsonicClient(
     }
 
     // Marks songs as starred for the signed-in user. Several go in one call.
-    suspend fun star(ids: List<String>) = send("star", ids.map { "id" to it })
+    // With `noFavorite = true`, asks an instant-hearts server to download without favoriting.
+    suspend fun star(ids: List<String>, noFavorite: Boolean = false) = send(
+        "star",
+        ids.map { "id" to it } + if (noFavorite) listOf(OCTO_NO_FAVORITE_PARAM to "1") else emptyList(),
+    )
 
     suspend fun unstar(ids: List<String>) = send("unstar", ids.map { "id" to it })
 

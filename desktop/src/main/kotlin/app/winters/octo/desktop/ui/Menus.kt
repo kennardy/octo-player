@@ -173,6 +173,7 @@ fun ColumnScope.SongMenu(
                 canEditTags = adminManage,
                 canFixCover = adminManage,
                 canMoveToTrash = adminManage,
+                instantHearts = app.instantHearts,
             ).forEachIndexed { index, group ->
                 if (index > 0) MenuSeparator()
                 group.forEach { action ->
@@ -207,7 +208,11 @@ fun ColumnScope.SongMenu(
                         // or for an account that saves, saves them (or takes
                         // them off Saved once every one is).
                         SongAction.AddToLibrary -> MenuRow(label, {
-                            if (family.addLabel != null) app.setStarred(outsideSongs, !saved) else outsideSongs.forEach { fetches?.request(it.id) }
+                            if (family.addLabel != null) {
+                                app.setStarred(outsideSongs, !saved)
+                            } else {
+                                outsideSongs.forEach { fetches?.request(it.id, noFavorite = app.instantHearts) }
+                            }
                             close()
                         }, if (family.addLabel == null) OctoIcons.AddToLibrary else if (saved) OctoIcons.Liked else OctoIcons.Like)
                         // Keeps the songs on this computer, or lets them go.

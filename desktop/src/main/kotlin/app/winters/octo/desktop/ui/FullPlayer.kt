@@ -421,10 +421,20 @@ private fun PlayerColumn(
                 val phases by remember(fetches) { fetches?.phases ?: MutableStateFlow(emptyMap()) }.collectAsState()
                 val landed = fetches?.landedId(song.id)
                 val face = rememberSlotFace(song.id, phases[song.id] ?: FetchPhase.None, landed != null)
-                val showAdd = isOutside(app, song) && face != SlotFace.Settled
+                val showAdd = isOutside(app, song) && !app.instantHearts && face != SlotFace.Settled
                 Crossfade(showAdd, animationSpec = if (motionScale().still) snap() else tween(300), label = "title slot") { adding ->
                     if (adding) {
                         FetchButton(app, song, 40.dp, IconSize.Prominent, tint = ink.copy(alpha = quiet), ink = ink)
+                    } else if (isOutside(app, song) && app.instantHearts) {
+                        InstantHeartButton(
+                            app,
+                            song,
+                            size = 40.dp,
+                            iconSize = IconSize.Prominent,
+                            tint = ink.copy(alpha = quiet),
+                            likedTint = ink,
+                            ink = ink,
+                        )
                     } else if (landed != null && isOutside(app, song)) {
                         // A song found online, now in the library: its library copy's heart.
                         val copy = song.copy(id = landed)

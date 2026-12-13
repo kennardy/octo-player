@@ -86,6 +86,8 @@ class Fetches(
     private val onArrived: () -> Unit = {},
     // Called when a song was asked for, so the downloads drawer looks now.
     private val onAsked: () -> Unit = {},
+    // Called when outside songs receive their Navidrome library ids, so star overrides bridge cleanly.
+    private val onLanded: (List<Pair<String, String>>) -> Unit = {},
     private val pollMs: Long = FETCH_POLL_MS,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
@@ -253,14 +255,14 @@ class Fetches(
     }
 
     // Asks the server to fetch a song. A failed one can be asked again.
-    fun request(id: String) {
+    fun request(id: String, noFavorite: Boolean = false) {
         val now = phase(id)
         if (now != FetchPhase.None && now !is FetchPhase.Failed) return
         askedAt.remove(id)
         _phases.update { it + (id to FetchPhase.Waiting) }
         scope.launch {
             try {
-                client.star(listOf(id))
+                client.star(listOf(id), noFavorite = noFavorite)
                 askedAt[id] = clock()
                 onAsked()
                 follow()
@@ -269,6 +271,16 @@ class Fetches(
                 _phases.update { capTerminalPhases((it - id) + (id to FetchPhase.Failed(e.userMessage()))) }
             }
         }
+    }
+
+    // Tracks a download already started by an instant-heart `rest/star` call without re-sending it.
+    fun trackStarted(id: String) {
+        val now = phase(id)
+        if (now.inFlight || now == FetchPhase.Done) return
+        askedAt[id] = clock()
+        _phases.update { it + (id to FetchPhase.Waiting) }
+        onAsked()
+        follow()
     }
 
     // Asks how things are going until nothing is on its way.
@@ -344,6 +356,7 @@ class Fetches(
             synchronized(landed) {
                 newlyLanded.forEach { (id, library) -> landed[id] = library }
             }
+            onLanded(newlyLanded)
         }
         if (arrived) onArrived()
     }

@@ -1060,7 +1060,21 @@ class AppState(
         val store = LibraryStore(connection.client, scope, connection.server.name)
         return ServerViews(
             store,
-            if (connection.acquires) Fetches(connection.client, scope, onArrived = { store.load() }, onAsked = { downloads?.wake() }).also { it.resume() } else null,
+            if (connection.acquires) {
+                Fetches(
+                    connection.client,
+                    scope,
+                    onArrived = { store.load() },
+                    onAsked = { downloads?.wake() },
+                    onLanded = { pairs ->
+                        pairs.forEach { (extId, libId) ->
+                            starOverrides[extId]?.let { putStarOverride(libId, it) }
+                        }
+                    },
+                ).also { it.resume() }
+            } else {
+                null
+            },
             SearchModel(connection, { store.index }, { playlists }, scope, { settings.current.libraryOnly }, store::takeIn),
             HomeStore(connection, scope, kept = keptShelves, sections = { homeSectionOrder(settings.current.appearance.homeSections) }),
             // Any Octo server: whether it can look for FLACs is asked live,
@@ -1550,18 +1564,42 @@ class AppState(
     // the overrides until the next library read brings the server's own,
     // so the library is not read or sorted again for it.
 
-    fun isStarred(song: Song): Boolean = starOverrides[song.id] ?: (song.starred != null)
+    // Whether the server supports persistent instant hearts on outside songs
+    // for this account (disabled for Family SaveOnly/Request accounts).
+    val instantHearts: Boolean
+        get() = connection?.instantHearts == true && outsideActions(family.me).addLabel == null
+
+    fun isStarred(song: Song): Boolean =
+        starOverrides[song.id]
+            ?: fetches?.landedId(song.id)?.let { starOverrides[it] }
+            ?: (song.starred != null)
 
     fun setStarred(songs: List<Song>, starred: Boolean) {
         val client = connection?.client ?: return
         val ids = songs.map { it.id }.distinct()
+        val landedPairs = ids.mapNotNull { id -> fetches?.landedId(id)?.let { id to it } }
         ids.forEach { putStarOverride(it, starred) }
+        landedPairs.forEach { (_, libId) -> putStarOverride(libId, starred) }
+        val outsideIds = if (instantHearts) {
+            val index = library?.index
+            val canFetch = fetches != null
+            songs.filter { it.isExternal || app.winters.octo.desktop.library.isOutsideSong(it, index, canFetch) }.map { it.id }.distinct()
+        } else {
+            emptyList()
+        }
         scope.launch {
             try {
-                if (starred) client.star(ids) else client.unstar(ids)
+                if (starred) {
+                    client.star(ids)
+                    outsideIds.forEach { fetches?.trackStarted(it) }
+                } else {
+                    client.unstar(ids)
+                    if (outsideIds.isNotEmpty()) fetches?.forgetAsked(outsideIds)
+                }
                 offline.poke()
             } catch (e: SubsonicException) {
                 ids.forEach { removeStarOverride(it) }
+                landedPairs.forEach { (_, libId) -> removeStarOverride(libId) }
                 notice = "Couldn't change favorites: ${e.userMessage()}"
             }
         }

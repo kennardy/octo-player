@@ -9,6 +9,11 @@ import OctoKit
 final class LikeStore {
     /// Every liked song, by library id.
     private(set) var liked: Set<String> = []
+    /// Outside (`isExternal`) songs starred via `octoInstantHearts`, kept in memory only.
+    private(set) var externalSongs: [LibraryTrack] = []
+    private(set) var externalLiked: Set<String> = []
+
+    var allLiked: Set<String> { liked.union(externalLiked) }
 
     @ObservationIgnored private let library: Library
     @ObservationIgnored private let listening: ListeningSync
@@ -17,13 +22,71 @@ final class LikeStore {
     init(library: Library, listening: ListeningSync) {
         self.library = library
         self.listening = listening
+        listening.onExternalStars = { [weak self] songs, sourceId in
+            let now = epochNowMs()
+            self?.setExternalStars(songs.map { $0.toFind(sourceId: sourceId, now: now).asTrack })
+        }
         watch = Watch({ [weak library] in library?.likesVersion ?? 0 }) { [weak self] _ in Task { await self?.reload() } }
         Task { await reload() }
     }
 
     private func reload() async { liked = await library.likedIds() }
 
-    func isLiked(_ trackId: String) -> Bool { liked.contains(trackId) }
+    func setExternalStars(_ tracks: [LibraryTrack]) {
+        var seen = Set<String>()
+        var unique: [LibraryTrack] = []
+        for track in tracks where seen.insert(track.id).inserted {
+            unique.append(track)
+        }
+        externalSongs = unique
+        externalLiked = seen
+    }
+
+    func isLiked(_ trackId: String) -> Bool { liked.contains(trackId) || externalLiked.contains(trackId) }
+
+    @discardableResult
+    func toggleExternal(_ track: LibraryTrack) -> Bool {
+        if externalLiked.contains(track.id) {
+            externalLiked.remove(track.id)
+            externalSongs.removeAll { $0.id == track.id }
+            listening.likeChanged(track.id, liked: false)
+            return false
+        } else {
+            externalLiked.insert(track.id)
+            externalSongs.removeAll { $0.id == track.id }
+            externalSongs.insert(track, at: 0)
+            listening.likeChanged(track.id, liked: true)
+            return true
+        }
+    }
+
+    func unlikeExternal(_ trackId: String, removed: @escaping @MainActor (LibraryTrack) -> Void = { _ in }) {
+        guard let track = externalSongs.first(where: { $0.id == trackId }) else { return }
+        externalLiked.remove(trackId)
+        externalSongs.removeAll { $0.id == trackId }
+        listening.likeChanged(trackId, liked: false)
+        removed(track)
+    }
+
+    func restoreExternal(_ track: LibraryTrack) {
+        externalLiked.insert(track.id)
+        externalSongs.removeAll { $0.id == track.id }
+        externalSongs.insert(track, at: 0)
+        listening.likeChanged(track.id, liked: true)
+    }
+
+    func externalArrived(serverId: String, trackId: String) async {
+        let fid = findId(serverId)
+        guard externalLiked.contains(fid) else { return }
+        externalLiked.remove(fid)
+        externalSongs.removeAll { $0.id == fid }
+        let store = library.store
+        guard (try? await store.isLiked(trackId)) != true,
+              let track = try? await store.track(trackId)
+        else { return }
+        try? await store.like(LikedTrack(trackId: trackId, relinkKey: track.relinkKey, likedAt: epochNowMs()))
+        liked.insert(trackId)
+    }
 
     func toggle(_ trackId: String) {
         Task {

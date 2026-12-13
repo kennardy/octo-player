@@ -68,6 +68,8 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoType
+import app.winters.octo.discovery.ExternalStars
+import app.winters.octo.family.FamilyHub
 import app.winters.octo.playback.LikeStore
 import app.winters.octo.playback.PlaybackConnection
 import app.winters.octo.sort.SongScope
@@ -112,6 +114,8 @@ class FavouritesViewModel @Inject constructor(
     reads: LibraryReads,
     db: CatalogDatabase,
     user: UserDao,
+    private val externalStars: ExternalStars,
+    private val family: FamilyHub,
 ) : ViewModel() {
     // The Liked songs order; null until read.
     val songOrder: StateFlow<SortOrder?> = library.settings.order(SortList.Liked).stateIn(viewModelScope, SharingStarted.Eagerly, null)
@@ -130,8 +134,13 @@ class FavouritesViewModel @Inject constructor(
         ).also { handle = it }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-    // How many liked songs the library has, by a count.
-    val songCount: StateFlow<Int?> = user.likedCount().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    // External songs liked via octoInstantHearts (shown at top until landed & adopted).
+    val externalSongs: StateFlow<List<TrackEntity>> = externalStars.tracks
+
+    // How many liked songs the library has, plus any pending external instant hearts.
+    val songCount: StateFlow<Int?> = combine(user.likedCount(), externalStars.tracks) { local, ext ->
+        local + ext.size
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     // Songs swiped away, shown gone at once, each until a generation of the
     // list that began after its unlike (by number) shows.
@@ -171,6 +180,20 @@ class FavouritesViewModel @Inject constructor(
     // Songs keep their own order, the one saved for Liked songs.
     fun setSongOrder(order: SortOrder) {
         viewModelScope.launch { library.setOrder(SortList.Liked, order) }
+    }
+
+    fun playExternal(track: TrackEntity) {
+        val list = externalSongs.value.ifEmpty { listOf(track) }
+        val start = list.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+        playback.playList(ListSpec.Ids(list.map { it.id }), ListStart.At(start, 0L), source = "Favorites")
+    }
+
+    fun unlikeExternal(trackId: String) {
+        likes.unlikeExternal(trackId) { prev ->
+            feedback.undoable("Removed from Liked songs") {
+                likes.restoreExternal(prev)
+            }
+        }
     }
 
     // Unlikes a song, with an Undo that likes it again in the same place.
@@ -269,14 +292,30 @@ private fun FavouriteSongs(handle: ListHandle<SortOrder, TrackEntity>?, order: S
         return
     }
     val hidden by vm.hidden.collectAsStateWithLifecycle()
+    val external by vm.externalSongs.collectAsStateWithLifecycle()
     val state = rememberLazyListState()
     TopOnNewOrder(order, state, top = FIRST_SONG)
     val items = rememberListRows(handle, state)
     PagedPicks(handle, items, pickOf = { key, item -> if (item.row.id == key) Pickable(key, item.row, item.key).picked() else null }, base = ListSpec.Songs(SongScope.Liked, order)) {
         val selecting = LocalSongSelection.current?.active == true
         LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(top = 4.dp, bottom = 140.dp)) {
-            if (count == 0) {
+            if (count == 0 && external.isEmpty()) {
                 item(key = "empty") { CopyNote(likes = true) { EmptyText(SONGS_EMPTY) } }
+            }
+            items(external, key = { "ext:${it.id}" }) { track ->
+                val swipe = rememberSwipeToDismissBoxState()
+                SwipeToDismissBox(
+                    state = swipe,
+                    enableDismissFromStartToEnd = false,
+                    gesturesEnabled = !selecting,
+                    onDismiss = { vm.unlikeExternal(track.id) },
+                    backgroundContent = { RemoveBackground(swipe.dismissDirection == SwipeToDismissBoxValue.EndToStart, RowShape) },
+                ) {
+                    val swiping = swipe.dismissDirection == SwipeToDismissBoxValue.EndToStart
+                    Box(Modifier.background(if (swiping) OctoColors.Background else Color.Transparent, RowShape)) {
+                        SongRow(track, queueSwipe = false) { vm.playExternal(track) }
+                    }
+                }
             }
             listRows(items, null, heading = {}) { item ->
                 when {

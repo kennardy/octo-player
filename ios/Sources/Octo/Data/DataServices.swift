@@ -67,6 +67,10 @@ final class DataServices {
             announce(words, false)
         }
         likes = LikeStore(library: library, listening: listening)
+        let likesRef = likes
+        downloads.onAdopt = { serverId, trackId in
+            await likesRef.externalArrived(serverId: serverId, trackId: trackId)
+        }
         ratings = RatingStore(library: library, listening: listening)
         playlists = PlaylistStore(library: library, sync: playlistSync, folders: folders)
         favorites = FavoriteStore(library: library, sync: favoriteSync)

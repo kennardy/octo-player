@@ -237,6 +237,7 @@ fun songActions(
     playlistAdds: Boolean = false,
     discoveryRadio: Boolean = false,
     fixSong: Boolean = false,
+    instantHearts: Boolean = false,
 ): List<SongAction> = buildList {
     add(SongAction.PlayNext)
     add(SongAction.AddToQueue)
@@ -255,7 +256,7 @@ fun songActions(
         }
         if (place.inPlaylist) add(SongAction.RemoveFromPlaylist)
         if (place.selectable) add(SongAction.Select)
-        if (owned) add(SongAction.Like)
+        if (owned || instantHearts) add(SongAction.Like)
     } else {
         if (lastPlaylist) add(SongAction.AddToLastPlaylist)
         add(SongAction.AddToPlaylist)
@@ -466,7 +467,18 @@ class SongMenuViewModel @Inject constructor(
     fun track(id: String): Flow<TrackEntity?> =
         if (isFind(id)) online.songFlow(id).map { (it ?: finds[id])?.asTrack() } else catalog.trackFlow(id)
 
-    fun toggleLike(id: String) = likes.toggle(id)
+    val instantHearts: Boolean get() = family.instantHearts
+
+    fun toggleLike(id: String, track: TrackEntity? = null) {
+        if (isFind(id) && instantHearts && track != null) {
+            val nowLiked = likes.toggleInstantHeart(track)
+            if (nowLiked) {
+                viewModelScope.launch { downloads.trackStarredFind(track) }
+            }
+            return
+        }
+        likes.toggle(id)
+    }
     fun rate(id: String, rating: Int) = ratings.rate(id, rating)
 
     // Play next, which says so and offers to take that one song back out of the queue.
@@ -487,8 +499,8 @@ class SongMenuViewModel @Inject constructor(
         }
     }
 
-    fun download(track: TrackEntity) {
-        viewModelScope.launch { downloads.request(track) }
+    fun download(track: TrackEntity, noFavorite: Boolean = false) {
+        viewModelScope.launch { downloads.request(track, noFavorite = noFavorite) }
     }
 
     // Plays the song at once and then songs like it, in place of the queue.

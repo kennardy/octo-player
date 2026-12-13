@@ -418,7 +418,9 @@ class SystemIntegration(
             HotkeyAction.ShowHide -> if (windowVisible && windowInFront) putWindowAway() else raise()
             HotkeyAction.MiniPlayer -> toggleMiniPlayer()
             HotkeyAction.Like -> player.state.value.current?.song?.let { song ->
-                if (!isOpenedFile(song.id) && !app.anyOutside(listOf(song))) app.setStarred(listOf(song), !app.isStarred(song))
+                if (!isOpenedFile(song.id) && (app.instantHearts || !app.anyOutside(listOf(song)))) {
+                    app.setStarred(listOf(song), !app.isStarred(song))
+                }
             }
         }
     }

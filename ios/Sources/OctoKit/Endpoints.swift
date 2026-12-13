@@ -140,7 +140,11 @@ extension SubsonicClient {
         try await get("getSong", [("id", id)], key: "song")
     }
 
-    public func star(songId: String) async throws { try await call("star", [("id", songId)]) }
+    public func star(songId: String, noFavorite: Bool = false) async throws {
+        var params: [(String, String)] = [("id", songId)]
+        if noFavorite { params.append((octoNoFavoriteParam, "1")) }
+        try await call("star", params)
+    }
     public func unstar(songId: String) async throws { try await call("unstar", [("id", songId)]) }
     public func star(albumId: String) async throws { try await call("star", [("albumId", albumId)]) }
     public func unstar(albumId: String) async throws { try await call("unstar", [("albumId", albumId)]) }

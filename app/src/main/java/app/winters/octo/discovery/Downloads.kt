@@ -232,11 +232,11 @@ class Downloads @Inject constructor(
 
     // Asks the server to download one find, returning whether it was asked and
     // any plain error reason from the server or connection.
-    suspend fun requestResult(track: TrackEntity): DownloadAskResult {
+    suspend fun requestResult(track: TrackEntity, noFavorite: Boolean = false): DownloadAskResult {
         if (!isFind(track.id) || track.id in owned) return DownloadAskResult(false)
         val client = client() ?: return DownloadAskResult(false, SERVER_UNREACHABLE)
         return try {
-            client.star(listOf(track.id.removePrefix(FIND_PREFIX)))
+            client.star(listOf(track.id.removePrefix(FIND_PREFIX)), noFavorite = noFavorite)
             markRequested(online, finds, listOf(track.id), System.currentTimeMillis())
             hint.added()
             arrivals.askedSong(track.id, track.title)
@@ -249,11 +249,21 @@ class Downloads @Inject constructor(
         }
     }
 
+    // Tracks a download already started by an instant-heart `rest/star` call without re-sending it.
+    suspend fun trackStarredFind(track: TrackEntity) {
+        if (!isFind(track.id) || track.id in owned) return
+        markRequested(online, finds, listOf(track.id), System.currentTimeMillis())
+        arrivals.askedSong(track.id, track.title)
+        tracker.retry(track.id)
+        serverDownloads.get().wake()
+        follow()
+    }
+
     // Asks the server to download one find. Answers whether it was asked.
     // A download that failed is asked for again the same way. A song the
     // server owns already is never asked for.
-    suspend fun request(track: TrackEntity, notifyError: Boolean = true): Boolean {
-        val result = requestResult(track)
+    suspend fun request(track: TrackEntity, notifyError: Boolean = true, noFavorite: Boolean = false): Boolean {
+        val result = requestResult(track, noFavorite = noFavorite)
         if (!result.asked && notifyError && result.error != null) {
             feedback.show("Could not add \"${track.title}\": ${result.error}")
         }
@@ -363,9 +373,10 @@ class Downloads @Inject constructor(
         merge.get().betweenRebuilds(HoldKind.Page) { online.forgetGone(sourceId) }
     }
 
-    // A find became this library song: the two are linked. Downloading is
-    // not liking, so the song is not hearted; that stays the listener's call.
+    // A find became this library song: the two are linked. When it was liked
+    // via instant hearts, carry the heart over atomically before adoption.
     private suspend fun adoptAs(findId: String, track: TrackEntity) {
+        likes.get().externalArrived(findId, track.id)
         adoptFind(online, finds, findId, track.id)
     }
 

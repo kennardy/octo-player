@@ -88,6 +88,7 @@ fun songMenuActions(
     canEditTags: Boolean = false,
     canFixCover: Boolean = false,
     canMoveToTrash: Boolean = false,
+    instantHearts: Boolean = false,
 ): List<List<SongAction>> {
     val one = count == 1
     val toPlaylists = !outside || outsideToPlaylists
@@ -113,7 +114,7 @@ fun songMenuActions(
             SongAction.RequestCopy.takeIf { one && outside && canRequest },
             SongAction.AddToLastPlaylist.takeIf { lastPlaylist && toPlaylists },
             SongAction.AddToPlaylist.takeIf { toPlaylists },
-            SongAction.Favourite.takeIf { !outside },
+            SongAction.Favourite.takeIf { !outside || instantHearts },
             SongAction.Rate.takeIf { !outside },
             SongAction.KeepOffline.takeIf { canKeep && !outside },
             SongAction.FindFlac.takeIf { canUpgrade && !outside },

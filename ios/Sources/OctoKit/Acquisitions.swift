@@ -18,6 +18,13 @@ public let octoKeepAnywayVersion = 4
 /// The version of octoAcquisitions whose rows carry `removable`, and which takes removeAcquisition.
 public let octoRemoveVersion = 6
 
+/// The OpenSubsonic extension advertised when the server persists instant hearts on outside songs
+/// and downloads them quietly in the background.
+public let octoInstantHearts = "octoInstantHearts"
+
+/// Query flag telling `rest/star` to download an outside song without adding it to Favorites.
+public let octoNoFavoriteParam = "octoNoFavorite"
+
 /// Where one download on the server has got to.
 public enum AcquisitionStage: String, Sendable {
     case queued, searching, downloading, verifying, importing, done, failed

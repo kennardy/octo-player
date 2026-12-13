@@ -14,7 +14,11 @@ import app.winters.octo.catalog.isFind
 import app.winters.octo.data.Session
 import app.winters.octo.data.SessionRepository
 import app.winters.octo.data.SessionState
+import app.winters.octo.discovery.ExternalStars
+import app.winters.octo.discovery.asTrack
+import app.winters.octo.discovery.toFind
 import app.winters.octo.playback.tracksByIds
+import app.winters.octo.subsonic.OCTO_INSTANT_HEARTS
 import app.winters.octo.subsonic.SubsonicClient
 import app.winters.octo.subsonic.SubsonicException
 import dagger.Lazy
@@ -61,6 +65,7 @@ class ListeningSync internal constructor(
     private val totals: TotalsRequests = TotalsRequests.None,
     // Whether "Tell the server what you play" is on.
     private val reportPlays: () -> Boolean = { true },
+    private val externalStars: ExternalStars = ExternalStars(),
 ) {
     @Inject constructor(
         sessions: SessionRepository,
@@ -72,6 +77,7 @@ class ListeningSync internal constructor(
         merge: Lazy<CatalogMerge>,
         totals: Lazy<PlayTotals>,
         queueSync: app.winters.octo.server.QueueSync,
+        externalStars: ExternalStars,
     ) : this(
         { (sessions.state.value as? SessionState.SignedIn)?.session },
         sources,
@@ -92,6 +98,7 @@ class ListeningSync internal constructor(
             override fun rebuild() = totals.get().rebuild()
         },
         { queueSync.reportPlays.value },
+        externalStars,
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -124,6 +131,7 @@ class ListeningSync internal constructor(
         val server = inUse() ?: return
         store.ready()
         val starred = takeInStarred(server)
+        refreshExternalStars(server)
         if (!listening.hasServerCopies(server.sourceId)) return
         reconcile(server, starred)
         syncRatings(server)
@@ -132,6 +140,23 @@ class ListeningSync internal constructor(
         // The server's counts as copied, and the sent plays folded into them:
         // every song's play count again.
         totals.rebuild()
+    }
+
+    private suspend fun refreshExternalStars(server: Server) {
+        val session = signedIn()
+        if (session == null || "$OCTO_INSTANT_HEARTS:1" !in session.extensions) {
+            externalStars.clear()
+            return
+        }
+        try {
+            val now = System.currentTimeMillis()
+            val tracks = server.client.starred().song
+                .filter { it.isExternal }
+                .map { it.toFind(server.sourceId, now).asTrack() }
+            externalStars.replace(tracks)
+        } catch (_: SubsonicException) {
+            // Keep existing external stars on transient error.
+        }
     }
 
     // A like changed on the phone. The song's server copies follow; a song

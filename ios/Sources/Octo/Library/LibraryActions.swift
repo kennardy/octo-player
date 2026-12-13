@@ -770,13 +770,28 @@ final class LibraryActions {
 
     func isLiked(_ track: LibraryTrack) -> Bool { state.likedIds.contains(track.id) }
 
-    /// Likes or unlikes library songs, touching only those that differ.
+    /// Likes or unlikes songs, touching only those that differ.
     func setLiked(_ tracks: [LibraryTrack], _ on: Bool) {
-        for track in tracks where !track.isFound && isLiked(track) != on { data.likes.toggle(track.id) }
+        for track in tracks where isLiked(track) != on {
+            if track.isFound {
+                if session.instantHearts { toggleLike(track) }
+            } else {
+                data.likes.toggle(track.id)
+            }
+        }
     }
 
     func toggleLike(_ track: LibraryTrack) {
-        guard !track.isFound else { return }
+        if track.isFound {
+            guard session.instantHearts else { return }
+            let nowLiked = data.likes.toggleExternal(track)
+            if nowLiked {
+                var song = track.asSong
+                song.id = findServerId(track.id)
+                Task { await data.downloads.trackStarred(song) }
+            }
+            return
+        }
         data.likes.toggle(track.id)
     }
 
@@ -784,6 +799,12 @@ final class LibraryActions {
     func unlikeUndoable(_ track: LibraryTrack) {
         let router = router
         let likes = data.likes
+        if track.isFound {
+            likes.unlikeExternal(track.id) { prev in
+                router.show("Removed from Liked songs", action: "Undo") { likes.restoreExternal(prev) }
+            }
+            return
+        }
         likes.unlike(track.id) { row in
             router.show("Removed from Liked songs", action: "Undo") { likes.restore(row) }
         }

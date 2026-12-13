@@ -153,6 +153,7 @@ struct SongMenuItems<Extras: View>: View {
             findsToPlaylists: state.findsGoIn,
             discoveryRadio: canDiscover,
             fixSong: actions.canOfferSongFix(track: track, song: song),
+            instantHearts: actions.session.instantHearts && family.outside.add == .download,
             outsideAdd: family.outside.add,
             savesOutside: actions.session.outsideMusic.savesOutside)
             // Phones have no way for an app to set a ringtone, a notification sound or an alarm.
@@ -184,7 +185,8 @@ struct SongMenuItems<Extras: View>: View {
                 item(downloadLabel(adding), adding == .done ? .check : .addToLibrary) {
                     var normalized = song
                     normalized.id = serverId
-                    Task { _ = await downloads.addOutside(normalized) }
+                    let skipFavorite = actions.session.instantHearts && family.outside.add == .download
+                    Task { _ = await downloads.addOutside(normalized, noFavorite: skipFavorite) }
                 }
                 .disabled(adding != .none)
             }

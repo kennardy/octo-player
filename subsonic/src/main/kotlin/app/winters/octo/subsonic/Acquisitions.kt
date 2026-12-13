@@ -22,6 +22,14 @@ const val OCTO_KEEP_ANYWAY_VERSION = 4
 // takes removeAcquisition.
 const val OCTO_REMOVE_VERSION = 6
 
+// The OpenSubsonic extension advertised when the server persists instant
+// hearts on outside songs and downloads them quietly in the background.
+const val OCTO_INSTANT_HEARTS = "octoInstantHearts"
+
+// Query flag telling `rest/star` to download an outside song without
+// adding it to Favorites.
+const val OCTO_NO_FAVORITE_PARAM = "octoNoFavorite"
+
 // Where one download on the server has got to.
 enum class AcquisitionStage(val wire: String) {
     Queued("queued"),

@@ -244,7 +244,9 @@ private fun SongZone(app: AppState, song: Song?) {
         val phases by remember(fetches) { fetches?.phases ?: MutableStateFlow(emptyMap()) }.collectAsState()
         val landed = song?.let { fetches?.landedId(it.id) }
         val face = song?.let { rememberSlotFace(it.id, phases[it.id] ?: FetchPhase.None, landed != null) }
-        if (song != null && isOutside(app, song) && face != SlotFace.Settled) {
+        if (song != null && isOutside(app, song) && app.instantHearts) {
+            InstantHeartButton(app, song, ControlHeight.M, IconSize.Toolbar, tint = OctoColors.TextPrimary)
+        } else if (song != null && isOutside(app, song) && face != SlotFace.Settled) {
             FetchButton(app, song, ControlHeight.M, IconSize.Toolbar, tint = OctoColors.TextPrimary)
         } else if (song != null && landed != null && isOutside(app, song)) {
             val copy = song.copy(id = landed)

@@ -382,7 +382,7 @@ struct FavoritesView: View {
         .backStopsPicking()
         .selectableSongs(state.pickables(songs ?? []), tracks: songs ?? [])
         .libraryRefreshable {}
-        .task(id: "\(library.stamp(.library, .likes, .favorites))|\(state.order(.liked).by.id)|\(state.order(.liked).descending)|\(state.order(.favorites).by.id)|\(state.order(.favorites).descending)") {
+        .task(id: "\(library.stamp(.library, .likes, .favorites))|\(state.data.likes.externalLiked.count)|\(state.order(.liked).by.id)|\(state.order(.liked).descending)|\(state.order(.favorites).by.id)|\(state.order(.favorites).descending)") {
             await read()
         }
     }
@@ -445,11 +445,15 @@ struct FavoritesView: View {
     private func read() async {
         let liked = await library.likedTracks()
         let order = state.order(.liked)
+        let localSongs: [LibraryTrack]
         if let sorted = try? await library.store.tracks(sql: songQuery(order.by.song ?? .dateLiked, descending: order.descending, scope: .liked).sql) {
-            songs = sorted.map(\.track)
+            localSongs = sorted.map(\.track)
         } else {
-            songs = liked
+            localSongs = liked
         }
+        let localIds = Set(localSongs.map(\.id))
+        let extSongs = state.data.likes.externalSongs.filter { !localIds.contains($0.id) }
+        songs = extSongs + localSongs
         songsOrder = order
         let favorites = state.order(.favorites)
         albums = sortFavorites(await library.likedAlbums(), order: favorites, likedAt: \.likedAt, name: { $0.album.sortKey }, id: { $0.album.id })

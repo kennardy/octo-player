@@ -2,12 +2,17 @@ package app.winters.octo.ui.common
 
 import app.winters.octo.ui.family.SAVE
 import app.winters.octo.family.FamilyHub
+import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -29,8 +34,10 @@ import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.discovery.DownloadPhase
 import app.winters.octo.discovery.Downloads
+import app.winters.octo.playback.LikeStore
 import app.winters.octo.player.PlayerSettings
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -47,8 +54,20 @@ class DownloadsViewModel @Inject constructor(
     player: PlayerSettings,
     private val serverDownloads: app.winters.octo.data.ServerDownloads,
     val family: FamilyHub,
+    private val likes: LikeStore,
 ) : ViewModel() {
     val phases: StateFlow<Map<String, DownloadPhase>> = downloads.phases
+
+    val instantHearts: Boolean get() = family.instantHearts
+
+    fun likedFlow(trackId: String): Flow<Boolean> = likes.likedFlow(trackId)
+
+    fun toggleInstantHeart(track: TrackEntity) {
+        val nowLiked = likes.toggleInstantHeart(track)
+        if (nowLiked) {
+            viewModelScope.launch { downloads.trackStarredFind(track) }
+        }
+    }
 
     // Whether the server keeps a log of its downloads, so a song on its way
     // can be followed in the server downloads sheet.
@@ -85,6 +104,73 @@ fun downloadStateText(phase: DownloadPhase): String = when (phase) {
     DownloadPhase.Adding -> "Adding to your library"
     DownloadPhase.Done -> "In your library"
     is DownloadPhase.Failed -> "Could not download"
+}
+
+// Instant heart for an outside song: tapping immediately likes/unlikes it and
+// downloads quietly in the background, with a small subtle ring or dot beside
+// the filled heart while the copy has not landed yet.
+@Composable
+private fun InstantHeart(
+    track: TrackEntity,
+    vm: DownloadsViewModel,
+    modifier: Modifier,
+    size: Dp,
+    iconSize: Dp,
+) {
+    val liked by remember(track.id) { vm.likedFlow(track.id) }.collectAsStateWithLifecycle(false)
+    val phases by vm.phases.collectAsStateWithLifecycle()
+    val phase = phases[track.id] ?: DownloadPhase.None
+    val appCalm by vm.reduceMotion.collectAsStateWithLifecycle()
+    val calm = appCalm || rememberSystemReduceMotion()
+    LifecycleStartEffect(track.id) {
+        val release = vm.showing(track.id)
+        onStopOrDispose { release() }
+    }
+    val stillOutside = phase != DownloadPhase.Done
+    val failed = phase as? DownloadPhase.Failed
+    Row(
+        modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Box(
+            Modifier
+                .size(size)
+                .combinedClickable(
+                    interactionSource = null,
+                    indication = null,
+                    role = Role.Button,
+                    onLongClickLabel = failed?.let { "Why" },
+                    onLongClick = failed?.let { { vm.explain(it.reason) } },
+                ) { vm.toggleInstantHeart(track) }
+                .semantics {
+                    contentDescription = if (liked) "Remove from Liked songs" else "Add to Liked songs"
+                    stateDescription = if (liked) "Liked" else "Not liked"
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            GlowIcon(
+                painterResource(if (liked) OctoIcons.Liked else OctoIcons.Like),
+                tint = if (liked) OctoColors.Highlight else OctoColors.TextPrimary.copy(alpha = 0.6f),
+                lit = liked,
+                modifier = Modifier.size(iconSize),
+            )
+        }
+        if (liked && stillOutside) {
+            val dotSize = (iconSize * 0.55f).coerceAtLeast(12.dp)
+            when {
+                phase != DownloadPhase.None && failed == null -> {
+                    DownloadRing(phase, calm, Modifier.size(dotSize))
+                }
+                failed != null -> {
+                    Box(Modifier.size(6.dp).background(OctoColors.SignalOrange.copy(alpha = 0.75f), CircleShape))
+                }
+                else -> {
+                    Box(Modifier.size(5.dp).background(OctoColors.TextPrimary.copy(alpha = 0.45f), CircleShape))
+                }
+            }
+        }
+    }
 }
 
 // The heart that saves a song found online for a family member whose songs
@@ -129,6 +215,10 @@ fun AddToLibraryButton(
     // A family member whose songs are saved rather than added gets a heart.
     if (vm.family.outside.addLabel != null) {
         SaveHeart(track, vm.family, modifier, size, iconSize)
+        return
+    }
+    if (vm.instantHearts) {
+        InstantHeart(track, vm, modifier, size, iconSize)
         return
     }
     val phases by vm.phases.collectAsStateWithLifecycle()

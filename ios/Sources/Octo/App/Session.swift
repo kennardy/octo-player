@@ -48,6 +48,9 @@ final class Session {
     /// Whether the server in use has Family on.
     var family: Bool { client != nil && extensions.contains("\(octoFamily):1") }
 
+    /// Whether the server in use supports persistent instant hearts on outside songs.
+    var instantHearts: Bool { client != nil && extensions.contains("\(octoInstantHearts):1") }
+
     /// What the server in use does with songs found online, as its extensions last said.
     var outsideMusic: OutsideMusic { outsideMusicOf(extensions) }
 
