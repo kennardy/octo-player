@@ -12,9 +12,8 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 
-// The public repository the players' releases are published on, beside
-// the server's own.
-const val OCTO_REPOSITORY = "winters27/octo"
+// The public repository this fork's player releases are published on.
+const val OCTO_REPOSITORY = "kennardy/octo-player"
 val GITHUB_API: HttpUrl = "https://api.github.com/".toHttpUrl()
 
 // How the updater's choices are kept, the same on both apps.

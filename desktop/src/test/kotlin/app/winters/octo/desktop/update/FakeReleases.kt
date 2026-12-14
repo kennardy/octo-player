@@ -1,5 +1,6 @@
 package app.winters.octo.desktop.update
 
+import app.winters.octo.update.OCTO_REPOSITORY
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -29,7 +30,7 @@ class FakeReleases : AutoCloseable {
     init {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
-                if (request.url.encodedPath == "/repos/winters27/octo/releases") return MockResponse.Builder().body(releases).build()
+                if (request.url.encodedPath == "/repos/$OCTO_REPOSITORY/releases") return MockResponse.Builder().body(releases).build()
                 val name = request.url.pathSegments.last()
                 if (name.endsWith(".msi") || name.endsWith(".AppImage")) {
                     onDownload?.invoke(name)?.let { return it }

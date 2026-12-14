@@ -798,9 +798,10 @@ listOf("AppImage" to "appimage", "Pacman" to "pacman").forEach { (title, kind) -
 // then notarizes it). A release build without compose.desktop.mac.sign=true
 // stops here, rather than make a DMG that Gatekeeper would turn away.
 val signsForMac = providers.gradleProperty("compose.desktop.mac.sign").orNull == "true"
+val allowUnsignedRelease = providers.gradleProperty("octoAllowUnsignedRelease").orNull == "true"
 tasks.matching { it.name == "packageDmg" || it.name == "packageReleaseDmg" }.configureEach {
     doFirst {
-        if (releaseVersion != null && !signsForMac) {
+        if (releaseVersion != null && !signsForMac && !allowUnsignedRelease) {
             throw GradleException("A release DMG must be signed: pass -Pcompose.desktop.mac.sign=true with the signing identity, as desktop-installers.yml does.")
         }
     }
