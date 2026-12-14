@@ -2,6 +2,12 @@ package app.winters.octo.ui.home
 
 import app.winters.octo.ui.nav.ChartsRoute
 import app.winters.octo.ui.nav.HomeSectionsRoute
+import app.winters.octo.ui.nav.LocalServerUpdateWaits
+import app.winters.octo.ui.nav.SettingsRoute
+import app.winters.octo.ui.settings.SERVER_UPDATE_MARK
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import app.winters.octo.ui.common.HeaderButton
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
@@ -140,9 +146,28 @@ fun HomeScreen(onOpen: (NavKey) -> Unit, vm: HomeViewModel = hiltViewModel()) {
             // Edit Home sits quietly at the end of the title's line once
             // the shelves are drawn.
             item {
+                val updateWaits = LocalServerUpdateWaits.current
                 PageHeader(
                     "Home",
                     onBack = null,
+                    leading = {
+                        Box {
+                            HeaderButton(
+                                icon = OctoIcons.Settings,
+                                description = if (updateWaits) "Settings, $SERVER_UPDATE_MARK" else "Settings",
+                                onClick = { onOpen(SettingsRoute) },
+                            )
+                            if (updateWaits) {
+                                Box(
+                                    Modifier
+                                        .align(Alignment.TopEnd)
+                                        .offset(x = (-6).dp, y = 6.dp)
+                                        .size(7.dp)
+                                        .background(OctoColors.Accent, CircleShape),
+                                )
+                            }
+                        }
+                    },
                     trailing = if (layout.shelves && sections != null) ({ QuietButton(EDIT_HOME) { onOpen(HomeSectionsRoute) } }) else null,
                 )
             }

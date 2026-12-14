@@ -37,7 +37,7 @@ class LinkSitesTest {
             "routeFamilyOpen(",
             "reopen = { familyHub.open(it) }",
             "nextOpening = { ++joinOpens }",
-            "stack = stacks.last()",
+            "stack = stacks.first()",
             "askAgain = { sessions.ask(it) }",
             "nameOf = { askName(it, sessions.servers.value, sessions.state.value) }",
         ).forEach { assertTrue(it, family.contains(it)) }

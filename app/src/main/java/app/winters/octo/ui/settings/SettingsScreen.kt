@@ -66,6 +66,7 @@ import app.winters.octo.server.ServerSync
 import app.winters.octo.sound.SoundEngine
 import app.winters.octo.sound.SoundSettings
 import app.winters.octo.theme.LocalActiveTheme
+import app.winters.octo.ui.common.PageHeader
 import app.winters.octo.ui.common.ScreenTitle
 import app.winters.octo.ui.common.screenPadding
 import app.winters.octo.diagnostics.crashSwitchShown
@@ -133,7 +134,7 @@ private fun routeFor(page: SettingsPage, highlight: String? = null): NavKey =
 // Settings' front page: the account, a search across every setting, and
 // the categories, each with a line on how it is set now.
 @Composable
-fun SettingsScreen(onOpen: (NavKey) -> Unit, vm: SettingsViewModel = hiltViewModel()) {
+fun SettingsScreen(onOpen: (NavKey) -> Unit, onBack: () -> Unit = {}, vm: SettingsViewModel = hiltViewModel()) {
     var query by rememberSaveable { mutableStateOf("") }
     val kept by vm.servers.collectAsStateWithLifecycle()
     val padding = screenPadding()
@@ -145,7 +146,7 @@ fun SettingsScreen(onOpen: (NavKey) -> Unit, vm: SettingsViewModel = hiltViewMod
             .padding(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding()),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        ScreenTitle("Settings")
+        PageHeader("Settings", onBack = onBack)
         AccountCard(onOpen, vm)
         SearchField(query, onChange = { query = it })
         if (query.isNotBlank()) {

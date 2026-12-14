@@ -143,6 +143,10 @@ import androidx.navigation3.runtime.rememberDecoratedNavEntries
 import app.winters.octo.design.motionScale
 import app.winters.octo.ui.downloads.DownloadsPill
 
+import androidx.compose.runtime.compositionLocalOf
+
+val LocalServerUpdateWaits = compositionLocalOf { false }
+
 // The whole app: one back stack per tab, the screens, and the floating
 // bar over them. A change in openPlayer brings up the full player.
 @Composable
@@ -151,20 +155,21 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
     val haze = rememberHazeState()
     // What the full player frosts, for the menus that open over it.
     val playerHaze = rememberHazeState()
-    // Called once each, always in this order.
+    // Called once each, always in this order (Settings lives in Home's header).
     val stacks = listOf(
         rememberNavBackStack(HomeRoute),
         rememberNavBackStack(SearchRoute),
         rememberNavBackStack(LibraryRoute),
-        rememberNavBackStack(SettingsRoute),
     )
     var selected by rememberSaveable { mutableIntStateOf(0) }
-    val stack = stacks[selected]
+    val activeTab = selected.coerceIn(0, stacks.lastIndex)
+    LaunchedEffect(selected) { if (selected !in stacks.indices) selected = 0 }
+    val stack = stacks[activeTab]
     // Whether this change of page is a change of tab, which moves
     // differently from going deeper or back.
-    val tabSeen = remember { intArrayOf(selected) }
-    val changingTab = tabSeen[0] != selected
-    SideEffect { tabSeen[0] = selected }
+    val tabSeen = remember { intArrayOf(activeTab) }
+    val changingTab = tabSeen[0] != activeTab
+    SideEffect { tabSeen[0] = activeTab }
     val motion = motionScale()
     // Every tab's pages, each tab keeping its own pages' state and view
     // models while another tab is in front, so coming back to a tab finds
@@ -202,30 +207,30 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
             running,
             feedback,
             reopen = { familyHub.open(it) },
-            select = { selected = stacks.lastIndex },
+            select = { selected = 0 },
             nextOpening = { ++joinOpens },
-            stack = stacks.last(),
+            stack = stacks.first(),
             askAgain = { sessions.ask(it) },
             nameOf = { askName(it, sessions.servers.value, sessions.state.value) },
         )
     }
-    // A list shared to Octo: Import, on the Settings tab, which sends it.
+    // A list shared to Octo: Import, on Home's stack, which sends it.
     val importInbox = hiltViewModel<ImportShellViewModel>().inbox
     val shared by importInbox.pending.collectAsStateWithLifecycle()
     LaunchedEffect(shared) {
         if (shared == null) return@LaunchedEffect
-        selected = stacks.lastIndex
-        if (stacks.last().lastOrNull() != ImportRoute) stacks.last().add(ImportRoute)
+        selected = 0
+        if (stacks.first().lastOrNull() != ImportRoute) stacks.first().add(ImportRoute)
     }
     // A kept server's sign-in form the sessions ask for (one that could not
     // be signed in to at start as kept, or one a switch needs the password
-    // for): on the Settings tab, saying why, unless a sign-in is open or a
+    // for): on Home's stack, saying why, unless a sign-in is open or a
     // link's page is there, when a notice offers it instead.
     val signInAsk by sessions.signInAsk.collectAsStateWithLifecycle()
     LaunchedEffect(signInAsk) {
         val ask = signInAsk ?: return@LaunchedEffect
         sessions.signInAsked(ask)
-        routeSignInAsk(ask, sessions.servers.value, sessions.state.value, running, stacks.last(), feedback, askAgain = { sessions.ask(it) }, select = { selected = stacks.lastIndex }, push = { stacks.last().add(it) })
+        routeSignInAsk(ask, sessions.servers.value, sessions.state.value, running, stacks.first(), feedback, askAgain = { sessions.ask(it) }, select = { selected = 0 }, push = { stacks.first().add(it) })
     }
     val back: () -> Unit = { stack.backOne() }
     val hasTrack = now.trackId != null
@@ -326,6 +331,7 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
         LocalOpenPage provides open,
         LocalNowPlayingId provides NowMark(now.trackId, now.isPlaying),
         LocalPlayerCovers provides (playerOpen && hasTrack),
+        LocalServerUpdateWaits provides serverUpdateWaits,
     ) {
         SharedTransitionLayout {
             // Any press marks where a menu it opens should float.
@@ -342,7 +348,7 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
                     AmbientBackdrop(stack.lastOrNull(), now, pageArtworks, awake = !playerOpen)
                     CompositionLocalProvider(LocalPageSheets provides pageSheets) {
                         NavDisplay(
-                            entries = tabPages[selected],
+                            entries = tabPages[activeTab],
                             onBack = { stack.backOne() },
                             // Turned sideways, pages keep clear of the camera cutout and
                             // a side navigation bar; the glow still fills the screen.
@@ -359,7 +365,7 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
                     StatusGlaze(haze, Modifier.align(Alignment.TopCenter))
                 }
                 // Back from the top of another tab goes Home rather than out.
-                BackHandler(enabled = selected != 0 && stack.size == 1) { selected = 0 }
+                BackHandler(enabled = activeTab != 0 && stack.size == 1) { selected = 0 }
 
                 // The bar steps aside while the full player is open (the artwork
                 // flies between the two) and while a page's sheet is.
@@ -376,7 +382,7 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
                     }
                     BottomBar(
                         haze = haze,
-                        selected = selected,
+                        selected = activeTab,
                         now = now,
                         positionMs = playback::positionMs,
                         playerShown = barPlayer && hasTrack,
@@ -384,7 +390,7 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
                         artModifier = Modifier.sharedElement(rememberSharedContentState(ArtKey), this),
                         artShape = RoundedCornerShape(percent = corner),
                         film = barFilm.value,
-                        marks = if (serverUpdateWaits) mapOf(stacks.lastIndex to SERVER_UPDATE_MARK) else emptyMap(),
+                        marks = emptyMap(),
                     )
                 }
                 // Songs on their way: a small pill above the bar, on the
@@ -467,7 +473,7 @@ private fun pagesFor(stack: NavBackStack<NavKey>): (NavKey) -> NavEntry<NavKey> 
         entry<HomeRoute> { HomeScreen(open) }
         entry<SearchRoute> { SearchScreen(open) }
         entry<LibraryRoute> { LibraryScreen(open) }
-        entry<SettingsRoute> { SettingsScreen(open) }
+        entry<SettingsRoute> { SettingsScreen(open, back) }
         entry<SettingsPageRoute> { SettingsPageScreen(it.page, it.highlight, open, back) }
         entry<AlbumRoute> { AlbumScreen(it.id, open, back) }
         entry<ArtistRoute> { ArtistScreen(it.id, open, back) }

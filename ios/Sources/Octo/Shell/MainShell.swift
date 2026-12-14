@@ -3,14 +3,13 @@ import SwiftUI
 import UIKit
 
 enum AppTab: String, CaseIterable, Hashable {
-    case home, search, library, settings
+    case home, search, library
 
     var title: String {
         switch self {
         case .home: "Home"
         case .search: "Search"
         case .library: "Library"
-        case .settings: "Settings"
         }
     }
 
@@ -20,7 +19,6 @@ enum AppTab: String, CaseIterable, Hashable {
         case .home: .home
         case .search: .search
         case .library: .library
-        case .settings: .settings
         }
     }
 }
@@ -49,6 +47,8 @@ enum Route: Hashable, Codable {
     case homeSections
     /// Live radio stations near a place, from the Radio Browser catalog.
     case liveRadioNear
+    /// Settings screen (opened from Home's header).
+    case settings
 }
 
 extension Route {
@@ -71,6 +71,7 @@ extension Route {
         case .charts: .charts
         case .liveList: .liveList
         case .liveListEditor, .liveListFrom: .liveListEdit
+        case .settings: .settings
         }
     }
 }
@@ -241,14 +242,14 @@ struct MainShell: View {
         .onChange(of: router.accountRoute) { _, route in
             guard let route else { return }
             leavePlayer()
-            let switching = tab != .settings
-            if switching { select(.settings) }
+            let switching = tab != .home
+            if switching { select(.home) }
             // A list shared in while Import is already on top stays on that page.
             if !(route == .imports && accounts.imports.showing) {
                 // A page that comes with a change of tab arrives with the tab's motion, not a slide.
                 var quiet = Transaction()
                 quiet.disablesAnimations = switching
-                withTransaction(quiet) { paths[.settings, default: NavigationPath()].append(route) }
+                withTransaction(quiet) { paths[.home, default: NavigationPath()].append(route) }
             }
             router.accountRouteTaken()
         }
@@ -560,6 +561,7 @@ extension View {
                 case .sound: SoundPage()
                 case .homeSections: HomeSectionsPage()
                 case .liveRadioNear: LiveRadioPage()
+                case .settings: SettingsView()
                 }
             }
             // Pages without artwork at the top have their title on the back button's line.
@@ -622,7 +624,6 @@ private struct TabRoot: View, Equatable {
         case .home: HomeView()
         case .search: SearchView()
         case .library: LibraryView()
-        case .settings: SettingsView()
         }
     }
 }
@@ -635,7 +636,7 @@ extension Route {
         case .album, .artist, .playlist, .onlineAlbum, .onlineArtist, .liveList: false
         case .library(let page): page.ownsBack
         case .artists, .albums, .playlists, .favorites, .charts, .liveListEditor, .liveListFrom, .sound, .homeSections,
-             .liveRadioNear: true
+             .liveRadioNear, .settings: true
         }
     }
 }

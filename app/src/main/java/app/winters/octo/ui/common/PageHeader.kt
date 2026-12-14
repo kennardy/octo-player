@@ -95,26 +95,29 @@ fun PageHeader(
     shortCount: String? = null,
     control: (@Composable () -> Unit)? = null,
     actions: (@Composable RowScope.() -> Unit)? = null,
+    leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
     lead: List<LineItem> = emptyList(),
     segments: LineSegments? = null,
     tail: List<LineItem> = emptyList(),
     more: List<MoreItem> = emptyList(),
 ) {
-    val leading = fixedLead(control) + lead
+    val startLead = fixedLead(control) + lead
     val ending = tail + fixedTail(actions)
-    val hasLine = leading.isNotEmpty() || segments != null || ending.isNotEmpty() || more.isNotEmpty()
+    val hasLine = startLead.isNotEmpty() || segments != null || ending.isNotEmpty() || more.isNotEmpty()
+    val hasLeadButton = onBack != null || leading != null
     Column(modifier.fillMaxWidth()) {
         TitleLine(
             title,
             onBack,
+            leading,
             count,
             shortCount.takeIf { count != null },
             trailing,
-            Modifier.padding(start = if (onBack != null) 12.dp else 20.dp, end = 16.dp, top = 8.dp, bottom = if (hasLine) 4.dp else 12.dp),
+            Modifier.padding(start = if (hasLeadButton) 12.dp else 20.dp, end = 16.dp, top = 8.dp, bottom = if (hasLine) 4.dp else 12.dp),
         )
         if (hasLine) {
-            HeaderControlLine(Modifier.padding(start = 12.dp, end = 16.dp, bottom = 12.dp), lead = leading, segments = segments, tail = ending, more = more)
+            HeaderControlLine(Modifier.padding(start = 12.dp, end = 16.dp, bottom = 12.dp), lead = startLead, segments = segments, tail = ending, more = more)
         }
     }
 }
@@ -155,24 +158,46 @@ private val CountGap = 10.dp
 // on the middle of the title's capitals. A title wider than the room after
 // the button is set just small enough to fit whole.
 @Composable
-private fun TitleLine(title: String, onBack: (() -> Unit)?, count: String?, shortCount: String?, trailing: (@Composable () -> Unit)?, modifier: Modifier) {
+private fun TitleLine(
+    title: String,
+    onBack: (() -> Unit)?,
+    leading: (@Composable () -> Unit)?,
+    count: String?,
+    shortCount: String?,
+    trailing: (@Composable () -> Unit)?,
+    modifier: Modifier,
+) {
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
+    val hasLead = onBack != null || leading != null
     BoxWithConstraints(modifier.fillMaxWidth()) {
-        val room = constraints.maxWidth - if (onBack != null) with(density) { (HeaderButtonSize + Gap).roundToPx() } else 0
+        val room = constraints.maxWidth - if (hasLead) with(density) { (HeaderButtonSize + Gap).roundToPx() } else 0
         val style = remember(title, room, measurer, density) {
             fittedTitle(HeaderTitle, room, density) { candidate -> measurer.measure(title, candidate, maxLines = 1, softWrap = false).size.width }
         }
-        TitleLineLayout(title, style, onBack, count, shortCount, trailing)
+        TitleLineLayout(title, style, onBack, leading, count, shortCount, trailing)
     }
 }
 
 @Composable
-private fun TitleLineLayout(title: String, style: TextStyle, onBack: (() -> Unit)?, count: String?, shortCount: String?, trailing: (@Composable () -> Unit)?) {
+private fun TitleLineLayout(
+    title: String,
+    style: TextStyle,
+    onBack: (() -> Unit)?,
+    leading: (@Composable () -> Unit)?,
+    count: String?,
+    shortCount: String?,
+    trailing: (@Composable () -> Unit)?,
+) {
     val capHeight = rememberCapHeightPx(style)
+    val hasLead = onBack != null || leading != null
     Layout(
         content = {
-            if (onBack != null) HeaderButton(OctoIcons.Back, "Back", onBack)
+            if (onBack != null) {
+                HeaderButton(OctoIcons.Back, "Back", onBack)
+            } else if (leading != null) {
+                Box { leading() }
+            }
             Text(title, style = style, color = OctoColors.TextPrimary, maxLines = 1, softWrap = false)
             if (count != null) Text(count, style = OctoType.bodySmall, color = OctoColors.TextMuted, maxLines = 1, softWrap = false)
             if (shortCount != null) Text(shortCount, style = OctoType.bodySmall, color = OctoColors.TextMuted, maxLines = 1, softWrap = false)
@@ -182,7 +207,7 @@ private fun TitleLineLayout(title: String, style: TextStyle, onBack: (() -> Unit
     ) { measurables, constraints ->
         val width = constraints.maxWidth
         var next = 0
-        val back = if (onBack != null) measurables[next++].measure(Constraints()) else null
+        val back = if (hasLead) measurables[next++].measure(Constraints()) else null
         val name = measurables[next++].measure(Constraints())
         val whole = if (count != null) measurables[next++].measure(Constraints()) else null
         val short = if (shortCount != null) measurables[next++].measure(Constraints()) else null

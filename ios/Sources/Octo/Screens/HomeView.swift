@@ -1,5 +1,6 @@
 import OctoKit
 import SwiftUI
+import UIKit
 
 /// Home: the title, the cards that ask or offer something, then either the empty card with the
 /// charts or the shelves in the order kept in Settings, the hidden ones left out, and a way to
@@ -16,7 +17,9 @@ struct HomeView: View {
     @Environment(\.refreshLibrary) private var refreshLibrary
     @State private var model = HomeModel()
     @State private var settings = AppSettings.shared
+    @State private var serverUpdates = ServerUpdates.shared
     @State private var liveRadio = LiveRadioStore.shared
+    @ScaledMetric(relativeTo: .largeTitle) private var titleSize: CGFloat = 32
     @State private var reading = false
     /// Whether to offer a notice for how a copy ends.
     @State private var noticeAsk = false
@@ -28,7 +31,7 @@ struct HomeView: View {
         let copy = copyCard
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                ScreenTitle("Home")
+                homeHeader
                 if layout.askAccess { accessCard }
                 ResumeCard()
                 if model.whatsNewDue { whatsNewCard }
@@ -86,6 +89,33 @@ struct HomeView: View {
         .onDisappear { leftHome() }
         .task { noticeAsk = await CopyNoticeAsk.due() }
         .whatsNewPanel(isPresented: $reading) { model.dismissWhatsNew() }
+    }
+
+    /// Home's title row with a leading glass Settings button (carrying the server-update dot when due).
+    private var homeHeader: some View {
+        let capHeight = UIFont.systemFont(ofSize: titleSize, weight: .black).capHeight
+        return HStack(alignment: .pageTitleLine, spacing: 0) {
+            Button { router.go(.settings) } label: {
+                ZStack(alignment: .topTrailing) {
+                    IconView(.settings, size: 22, color: OctoColor.textPrimary)
+                        .frame(width: 44, height: 44)
+                        .octoGlass(Circle(), interactive: true)
+                    if serverUpdates.showsDot {
+                        Circle()
+                            .fill(OctoColor.accent)
+                            .frame(width: 7, height: 7)
+                            .offset(x: -5, y: 5)
+                    }
+                }
+            }
+            .buttonStyle(NoHighlight())
+            .accessibilityLabel(serverUpdates.showsDot ? "Settings, \(ServerUpdateWords.mark)" : "Settings")
+            .alignmentGuide(.pageTitleLine) { d in d[VerticalAlignment.center] }
+            .padding(.leading, 16)
+            ScreenTitle("Home")
+                .padding(.leading, -8)
+                .alignmentGuide(.pageTitleLine) { d in d[.firstTextBaseline] - capHeight / 2 }
+        }
     }
 
     // MARK: Shelves

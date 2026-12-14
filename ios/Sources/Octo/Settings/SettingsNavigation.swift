@@ -54,7 +54,8 @@ final class SettingsNavigator {
     func drive(_ name: String, _ value: String, router: Router) async {
         switch name {
         case "settings":
-            router.drive = .tab(.settings)
+            router.drive = .tab(.home)
+            router.go(.settings)
             try? await Task.sleep(for: .milliseconds(300))
             if value.lowercased() == "homesections" {
                 router.go(.homeSections)
@@ -64,12 +65,14 @@ final class SettingsNavigator {
             guard let page = SettingsPage.allCases.first(where: { $0.rawValue.lowercased() == parts.first?.lowercased() }) else { return }
             request = .page(SettingsRoute(page, highlight: parts.count > 1 ? parts[1] : nil))
         case "settings-search":
-            router.drive = .tab(.settings)
+            router.drive = .tab(.home)
+            router.go(.settings)
             request = .search(value)
         case "popup":
             popup = value
         case "whatsnew":
-            router.drive = .tab(.settings)
+            router.drive = .tab(.home)
+            router.go(.settings)
             try? await Task.sleep(for: .milliseconds(300))
             request = .page(SettingsRoute(.about))
             try? await Task.sleep(for: .milliseconds(600))

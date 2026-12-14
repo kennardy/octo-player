@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -89,7 +90,6 @@ private val tabs = listOf(
     Tab(OctoIcons.Home, OctoIcons.HomeSelected, R.string.tab_home),
     Tab(OctoIcons.Search, OctoIcons.SearchSelected, R.string.tab_search),
     Tab(OctoIcons.Library, OctoIcons.LibrarySelected, R.string.tab_library),
-    Tab(OctoIcons.Settings, OctoIcons.SettingsSelected, R.string.tab_settings),
 )
 
 val BarHeight = 56.dp
@@ -98,6 +98,10 @@ val BarHeight = 56.dp
 val BarBottomGap = 14.dp
 private val TabIconSize = 23.dp
 private val Gap = 10.dp
+// Width of the collapsed mini-player pill when a song is loaded:
+// 6dp start + 44dp cover + 4dp gap + 38dp Play/Pause + 38dp Next + 6dp end = 136dp.
+private val CompactPlayerWidth = 136.dp
+private val MinThreeTabsWidth = 174.dp
 
 // How often a progress ring round a small artwork steps while playing.
 const val RingStepMs = 1_000L
@@ -148,7 +152,15 @@ fun BottomBar(
             .fillMaxWidth()
             .height(BarHeight),
     ) {
-        val fullTabs = maxWidth - BarHeight - Gap
+        val hasTrack = now.trackId != null
+        val targetCompact = if (hasTrack) {
+            minOf(CompactPlayerWidth, (maxWidth - MinThreeTabsWidth - Gap).coerceAtLeast(BarHeight))
+        } else {
+            BarHeight
+        }
+        val compactWidth by animateDpAsState(targetCompact, spring(0.75f, 200f), label = "compact player")
+        val fullTabs = maxWidth - compactWidth - Gap
+        val expandedPlayer = maxWidth - BarHeight - Gap
         val tabsWidth = lerp(fullTabs, BarHeight, grown)
         TabBar(haze, selected, grown, playerShown, fullTabs, Modifier.width(tabsWidth), actions, film, marks)
         FloatingGlaze(
@@ -161,32 +173,44 @@ fun BottomBar(
             film = film,
         ) {
             if (grown < 1f) {
-                Box(
-                    Modifier
-                        .size(BarHeight)
-                        .then(swipe.follow)
-                        .alpha(1f - grown.coerceIn(0f, 1f))
-                        .clickable(
-                            enabled = !playerShown,
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            role = Role.Button,
-                            onClickLabel = if (now.trackId != null) "Show the player controls" else null,
-                            onClick = actions.onRoundButton,
-                        )
-                        .semantics {
-                            contentDescription = nowPlayingWords(now)
-                            nowPlayingState(now).takeIf(String::isNotEmpty)?.let { stateDescription = it }
-                        },
-                ) {
-                    NowPlayingFace(now, progress)
+                if (!hasTrack) {
+                    Box(
+                        Modifier
+                            .size(BarHeight)
+                            .then(swipe.follow)
+                            .alpha(1f - grown.coerceIn(0f, 1f))
+                            .clickable(
+                                enabled = !playerShown,
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                role = Role.Button,
+                                onClickLabel = null,
+                                onClick = actions.onRoundButton,
+                            )
+                            .semantics {
+                                contentDescription = nowPlayingWords(now)
+                                nowPlayingState(now).takeIf(String::isNotEmpty)?.let { stateDescription = it }
+                            },
+                    ) {
+                        NowPlayingFace(now, progress)
+                    }
+                } else {
+                    CompactNowPlaying(
+                        now = now,
+                        progress = progress,
+                        width = compactWidth,
+                        enabled = !playerShown,
+                        actions = actions,
+                        modifier = Modifier.matchParentSize().clip(CircleShape).alpha(1f - grown.coerceIn(0f, 1f)),
+                        follow = swipe.follow,
+                    )
                 }
             }
             if (grown > 0f) {
                 PlayerCapsule(
                     now,
                     progress,
-                    width = fullTabs,
+                    width = expandedPlayer,
                     artModifier = artModifier,
                     artShape = artShape,
                     actions = actions,
@@ -227,7 +251,7 @@ private fun TabBar(
         film = film,
     ) {
         val column = (fullWidth - 12.dp) / tabs.size
-        val capsuleWidth = 62.dp
+        val capsuleWidth = minOf(62.dp, column)
         val capsuleX by animateDpAsState(
             targetValue = 6.dp + column * selected + (column - capsuleWidth) / 2,
             animationSpec = spring(dampingRatio = 0.8f, stiffness = 350f),
@@ -340,6 +364,108 @@ private fun TabButton(
                 )
             }
         }
+    }
+}
+
+// Compact mini-player pill beside the 3-tab bar: tapping the cover expands
+// into PlayerCapsule; Play/Pause and Next work directly without expanding.
+@Composable
+private fun CompactNowPlaying(
+    now: NowPlaying,
+    progress: () -> Float,
+    width: Dp,
+    enabled: Boolean,
+    actions: BarActions,
+    modifier: Modifier,
+    follow: Modifier,
+) {
+    Box(modifier) {
+        Row(
+            Modifier
+                .wrapContentWidth(Alignment.Start, unbounded = true)
+                .width(width)
+                .fillMaxHeight()
+                .then(follow)
+                .padding(start = 6.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .size(44.dp)
+                    .clickable(
+                        enabled = enabled,
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        role = Role.Button,
+                        onClickLabel = "Show the player controls",
+                        onClick = actions.onRoundButton,
+                    )
+                    .semantics {
+                        contentDescription = nowPlayingWords(now)
+                        nowPlayingState(now).takeIf(String::isNotEmpty)?.let { stateDescription = it }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Artwork(now.artwork, 36.dp, shape = CircleShape, outside = isOutsideLibrary(now.trackId))
+                ProgressRing(progress, paused = isPaused(now), modifier = Modifier.matchParentSize().padding(1.dp), whole = now.live != null)
+            }
+            Spacer(Modifier.width(4.dp))
+            val live = now.live
+            if (live == null) {
+                CompactTransportButton(
+                    icon = if (now.isPlaying) OctoIcons.Pause else OctoIcons.Play,
+                    description = if (now.isPlaying) "Pause" else "Play",
+                    onClick = actions.onPlayPause,
+                    enabled = enabled,
+                )
+                CompactTransportButton(
+                    icon = OctoIcons.Next,
+                    description = "Next",
+                    onClick = actions.onNext,
+                    enabled = enabled,
+                )
+            } else {
+                val lineup = live.lineup
+                CompactTransportButton(
+                    icon = if (now.playWhenReady) LiveStopIcon else OctoIcons.Play,
+                    description = if (now.playWhenReady) "Stop" else "Play",
+                    onClick = actions.onPlayPause,
+                    enabled = enabled,
+                )
+                if (lineup.shows) {
+                    CompactTransportButton(
+                        icon = OctoIcons.Next,
+                        description = "Next station",
+                        onClick = actions.onNext,
+                        enabled = enabled && lineup.hasNext,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactTransportButton(@DrawableRes icon: Int, description: String, onClick: () -> Unit, enabled: Boolean = true) {
+    Box(
+        Modifier
+            .size(38.dp)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painterResource(icon),
+            contentDescription = null,
+            tint = if (enabled) OctoColors.TextPrimary else OctoColors.TextPrimary.copy(alpha = 0.3f),
+            modifier = Modifier.size(26.dp),
+        )
     }
 }
 

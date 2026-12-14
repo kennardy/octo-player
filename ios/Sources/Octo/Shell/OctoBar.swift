@@ -40,6 +40,7 @@ struct OctoBar: View {
         .frame(maxWidth: ShellMeasures.maxWidth)
         .padding(.horizontal, ShellMeasures.sideMargin)
         .animation(Self.morph, value: showsPlayer)
+        .animation(Self.morph, value: player.current != nil)
         .animation(.octoSpring(0.8, 350), value: tab)
     }
 }
@@ -69,7 +70,9 @@ private struct BarFrame: View, Animatable {
 
     var body: some View {
         let height = ShellMeasures.barHeight
-        let full = max(height, width - height - ShellMeasures.barGap)
+        let compactWidth: CGFloat = hasSong ? min(136, max(height, width - 174 - ShellMeasures.barGap)) : height
+        let full = max(height, width - compactWidth - ShellMeasures.barGap)
+        let expandedPlayer = max(height, width - height - ShellMeasures.barGap)
         let tray = full + (height - full) * grown
         GlassEffectContainer(spacing: ShellMeasures.barGap) {
             ZStack(alignment: .topLeading) {
@@ -89,8 +92,8 @@ private struct BarFrame: View, Animatable {
                                 .accessibilityAction { showTabs() }
                         }
                     }
-                NowPlayingGlass(fullWidth: full, grown: grown, shown: folded, hasSong: hasSong,
-                                roundButton: roundButton, openPlayer: openPlayer)
+                NowPlayingGlass(compactWidth: compactWidth, fullWidth: expandedPlayer, grown: grown, shown: folded,
+                                hasSong: hasSong, roundButton: roundButton, openPlayer: openPlayer)
                     .frame(width: max(0, width - tray - ShellMeasures.barGap), height: height, alignment: .trailing)
                     .clipShape(Capsule())
                     .octoGlass(Capsule(), film: film, interactive: true)
@@ -129,7 +132,6 @@ private struct TabTray: View {
     let tab: AppTab
     let select: (AppTab) -> Void
 
-    @State private var updates = ServerUpdates.shared
     @Environment(\.octoPalette) private var palette
 
     private static let iconSize: CGFloat = 23
@@ -139,9 +141,10 @@ private struct TabTray: View {
         let height = ShellMeasures.barHeight
         let fold = min(1, max(0, folded))
         let column = (fullWidth - 12) / CGFloat(AppTab.allCases.count)
-        let capsuleX = 6 + column * CGFloat(pill) + (column - Self.pillWidth) / 2
+        let basePill = min(Self.pillWidth, column)
+        let capsuleX = 6 + column * CGFloat(pill) + (column - basePill) / 2
         let pillX = capsuleX + (0 - capsuleX) * CGFloat(folded)
-        let pillW = Self.pillWidth + (height - Self.pillWidth) * CGFloat(folded)
+        let pillW = basePill + (height - basePill) * CGFloat(folded)
         let pillH = 44 + (height - 44) * CGFloat(folded)
         ZStack(alignment: .leading) {
             if folded < 1 {
@@ -152,7 +155,7 @@ private struct TabTray: View {
                 HStack(spacing: 0) {
                     ForEach(AppTab.allCases, id: \.self) { item in
                         TabButton(item: item, selected: item == tab, showIcon: folded <= 0 || item != tab,
-                                  marked: item == .settings && item != tab && updates.showsDot) {
+                                  marked: false) {
                             select(item)
                         }
                         .frame(width: column, height: height)
@@ -215,6 +218,7 @@ struct NoHighlight: ButtonStyle {
 /// The right-hand glass: the round now-playing button, or the small player grown from it. Its
 /// contents lean with a swipe; sideways skips, up opens the player. With no song, no swipes.
 private struct NowPlayingGlass: View {
+    let compactWidth: CGFloat
     let fullWidth: CGFloat
     let grown: Double
     let shown: Bool
@@ -226,11 +230,18 @@ private struct NowPlayingGlass: View {
         let fade = min(1, max(0, grown))
         ZStack(alignment: .leading) {
             if grown < 1 {
-                NowPlayingFace(tap: roundButton)
-                    .frame(width: ShellMeasures.barHeight, height: ShellMeasures.barHeight)
-                    .opacity(1 - fade)
-                    .allowsHitTesting(!shown)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                Group {
+                    if hasSong {
+                        CompactNowPlayingFace(expand: roundButton)
+                            .frame(width: compactWidth, height: ShellMeasures.barHeight)
+                    } else {
+                        NowPlayingFace(tap: roundButton)
+                            .frame(width: ShellMeasures.barHeight, height: ShellMeasures.barHeight)
+                    }
+                }
+                .opacity(1 - fade)
+                .allowsHitTesting(!shown)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             if grown > 0 {
                 MiniPlayerPill(open: openPlayer)
@@ -253,7 +264,6 @@ extension AppTab {
         case .home: .home
         case .search: .search
         case .library: .library
-        case .settings: .settings
         }
     }
 
@@ -262,7 +272,6 @@ extension AppTab {
         case .home: .homeSelected
         case .search: .searchSelected
         case .library: .librarySelected
-        case .settings: .settingsSelected
         }
     }
 }
@@ -395,6 +404,69 @@ struct NowPlayingFace: View {
         .buttonStyle(NoHighlight())
         .accessibilityLabel(nowPlayingWords(title: song?.title, artist: song?.byline, loaded: song != nil))
         .accessibilityValue(nowPlayingState(loaded: song != nil, paused: !player.liveOn, live: player.live != nil))
+    }
+}
+
+/// Compact mini-player pill beside the 3-tab bar: tapping the cover expands into `MiniPlayerPill`,
+/// while Play/Pause and Next work directly without expanding.
+struct CompactNowPlayingFace: View {
+    let expand: () -> Void
+    @Environment(Player.self) private var player
+    @State private var route = AudioRoute()
+
+    var body: some View {
+        let song = player.current
+        HStack(spacing: 0) {
+            Button(action: expand) {
+                ZStack {
+                    if let live = player.live {
+                        LiveCover(live, coverArt: song?.coverArt, size: 36, radius: 18)
+                    } else if let song {
+                        Cover(id: song.coverArt, size: 36, radius: 18, online: song.isExternal)
+                    }
+                    if song != nil {
+                        ProgressRing().padding(1)
+                    }
+                }
+                .frame(width: 44, height: 44)
+                .overlay(alignment: .bottomTrailing) {
+                    if route.elsewhere != nil {
+                        IconView(.castConnected, size: 10, color: .white)
+                            .frame(width: 16, height: 16)
+                            .background(Circle().fill(Color.black.opacity(0.72)))
+                            .padding(1)
+                    }
+                }
+                .contentShape(Circle())
+            }
+            .buttonStyle(NoHighlight())
+            .accessibilityLabel(nowPlayingWords(title: song?.title, artist: song?.byline, loaded: song != nil))
+            .accessibilityValue(nowPlayingState(loaded: song != nil, paused: !player.liveOn, live: player.live != nil))
+            .accessibilityHint("Show the player controls")
+
+            Spacer().frame(width: 4)
+
+            if let lineup = player.lineup {
+                compactButton(player.liveOn ? .stop : .play, player.liveOn ? "Stop" : "Play", action: player.toggle)
+                if lineup.shows {
+                    compactButton(.next, "Next station", action: player.next).disabled(!lineup.hasNext)
+                }
+            } else {
+                compactButton(player.isPlaying ? .pause : .play, player.isPlaying ? "Pause" : "Play", action: player.toggle)
+                compactButton(.next, "Next", action: player.next)
+            }
+        }
+        .padding(.horizontal, 6)
+    }
+
+    private func compactButton(_ icon: OctoIcon, _ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            IconView(icon, size: 22, color: OctoColor.textPrimary)
+                .frame(width: 38, height: 38)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(NoHighlight())
+        .accessibilityLabel(label)
     }
 }
 
