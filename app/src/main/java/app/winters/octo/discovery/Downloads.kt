@@ -249,12 +249,14 @@ class Downloads @Inject constructor(
         }
     }
 
-    // Tracks a download already started by an instant-heart `rest/star` call without re-sending it.
-    suspend fun trackStarredFind(track: TrackEntity) {
-        if (!isFind(track.id) || track.id in owned) return
-        markRequested(online, finds, listOf(track.id), System.currentTimeMillis())
-        arrivals.askedSong(track.id, track.title)
-        tracker.retry(track.id)
+    // Tracks a download already started by an instant-heart `rest/star` or playlist add without re-sending it.
+    suspend fun trackStarredFind(track: TrackEntity) = trackStarredFind(track.id, track.title)
+
+    suspend fun trackStarredFind(findId: String, title: String) {
+        if (!isFind(findId) || findId in owned) return
+        markRequested(online, finds, listOf(findId), System.currentTimeMillis())
+        arrivals.askedSong(findId, title)
+        tracker.retry(findId)
         serverDownloads.get().wake()
         follow()
     }

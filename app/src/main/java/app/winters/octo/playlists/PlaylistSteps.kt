@@ -196,9 +196,9 @@ internal class PlaylistSteps(
     }
 
     // Makes a phone playlist on the server and links the two.
-    suspend fun create(server: SyncServer, playlist: PlaylistEntity) {
+    suspend fun create(server: SyncServer, playlist: PlaylistEntity, noDownload: Boolean = false) {
         if (playlist.serverId != null || playlist.sourceId != server.sourceId) return
-        withWork { createSongs(server, playlist) }
+        withWork { createSongs(server, playlist, noDownload = noDownload) }
     }
 
     suspend fun deleteOnServer(server: SyncServer, serverId: String) {
@@ -588,7 +588,7 @@ internal class PlaylistSteps(
     // transaction that links it. On a server listing octoPlaylistSongs its
     // songs found online go by their own ids and it ends with the family
     // write-back, so it keeps a base like every linked playlist.
-    private suspend fun createSongs(server: SyncServer, playlist: PlaylistEntity) {
+    private suspend fun createSongs(server: SyncServer, playlist: PlaylistEntity, noDownload: Boolean = false) {
         snapshotInto(server, playlist.id, SEND_SLOT, outside = server.playlistSongs)
         val skipped = ArrayList<String>()
         val made = server.client.createPlaylist(
@@ -596,6 +596,7 @@ internal class PlaylistSteps(
             walks.sendValues(SEND_SLOT, work.sendCount(SEND_SLOT)),
             server.formPost,
             skipped = { skipped += it },
+            noDownload = noDownload,
         )
         val serverId = made?.id ?: newestNamed(server, playlist.name) ?: return
         // Linked at once, so a failure from here on can never make it twice.

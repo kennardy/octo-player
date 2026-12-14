@@ -39,6 +39,7 @@ import app.winters.octo.subsonic.Extension
 import app.winters.octo.subsonic.OCTO_ACQUISITIONS
 import app.winters.octo.subsonic.OCTO_FAMILY
 import app.winters.octo.subsonic.OCTO_INSTANT_HEARTS
+import app.winters.octo.subsonic.OCTO_PLAYLIST_DOWNLOADS
 import app.winters.octo.subsonic.ServerInfo
 import app.winters.octo.subsonic.SubsonicClient
 import app.winters.octo.subsonic.SubsonicException
@@ -117,6 +118,9 @@ class Connection(
 
     // Whether the server supports persistent instant hearts on outside songs.
     val instantHearts: Boolean get() = supports(OCTO_INSTANT_HEARTS)
+
+    // Whether the server automatically downloads outside songs added to playlists.
+    val playlistDownloads: Boolean get() = supports(OCTO_PLAYLIST_DOWNLOADS)
 
     // Whether a sign-in page sits in front of the server, by the headers
     // kept for it: any name a sign-in page reads, whatever its case, as on

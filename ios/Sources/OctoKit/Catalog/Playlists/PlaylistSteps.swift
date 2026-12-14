@@ -106,6 +106,9 @@ public final class PlaylistSteps {
     public var familyPlan: @MainActor () async -> FamilyMe? = { nil }
     /// Called with the server's playlist listing on every reconcile (for visibility and hidden personal counts).
     public var onListed: @MainActor ([ServerPlaylistInfo]) -> Void = { _ in }
+    /// Consumes whether a newly created local playlist should be created with `octoNoDownload=1`
+    /// (used when duplicating an existing streaming playlist).
+    public var consumeNoDownload: @MainActor (String) -> Bool = { _ in false }
     /// Test hooks: a push's songs went to the server and its write-back is next; the base step read
     /// a playlist's songs and its base is written next.
     public var pushed: @MainActor (String) async -> Void = { _ in }
@@ -553,8 +556,9 @@ public final class PlaylistSteps {
     /// write-back, so it keeps a base like every linked playlist.
     private func create(_ server: PlaylistServer, _ playlist: PlaylistRow) async throws {
         guard playlist.serverId == nil, playlist.sourceId == server.sourceId else { return }
+        let noDownload = consumeNoDownload(playlist.id)
         let songs = try await songsToSend(server, playlist.id, outside: server.playlistSongs)
-        let (made, skipped) = try await server.client.makePlaylistNoting(name: playlist.name, songIds: songs, formPost: server.formPost)
+        let (made, skipped) = try await server.client.makePlaylistNoting(name: playlist.name, songIds: songs, formPost: server.formPost, noDownload: noDownload)
         let serverId: String
         if let id = made?.id { serverId = id } else if let named = try await newestNamed(server, playlist.name) { serverId = named } else { return }
         // Linked at once, so a failure from here on can never make it twice.

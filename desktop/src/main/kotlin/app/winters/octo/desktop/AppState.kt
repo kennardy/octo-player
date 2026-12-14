@@ -1569,6 +1569,11 @@ class AppState(
     val instantHearts: Boolean
         get() = connection?.instantHearts == true && outsideActions(family.me).addLabel == null
 
+    // Whether the server automatically queues background downloads for outside
+    // songs added to playlists for this account.
+    val playlistDownloads: Boolean
+        get() = connection?.playlistDownloads == true && outsideActions(family.me).addLabel == null
+
     fun isStarred(song: Song): Boolean =
         starOverrides[song.id]
             ?: fetches?.landedId(song.id)?.let { starOverrides[it] }
@@ -1637,9 +1642,18 @@ class AppState(
     fun addToPlaylist(playlistId: String, songs: List<Song>) {
         val client = connection?.client ?: return
         val formPost = connection?.server?.extensions?.any { it.startsWith("$FORM_POST_EXTENSION:") } == true
+        val trackDownloads = playlistDownloads
+        val outsideIds = if (trackDownloads) {
+            val index = library?.index
+            val canFetch = fetches != null
+            songs.filter { it.isExternal || app.winters.octo.desktop.library.isOutsideSong(it, index, canFetch) }.map { it.id }.distinct()
+        } else {
+            emptyList()
+        }
         scope.launch {
             try {
                 client.updatePlaylist(playlistId, songIdsToAdd = songs.map { it.id }, formPost = formPost)
+                outsideIds.forEach { fetches?.trackStarted(it) }
                 refreshPlaylists()
             } catch (e: SubsonicException) {
                 notice = "Couldn't add to the playlist: ${e.userMessage()}"
@@ -1647,12 +1661,26 @@ class AppState(
         }
     }
 
-    fun createPlaylist(name: String, songs: List<Song>, then: (String?) -> Unit = {}) {
+    fun createPlaylist(
+        name: String,
+        songs: List<Song>,
+        noDownload: Boolean = false,
+        then: (String?) -> Unit = {},
+    ) {
         val client = connection?.client ?: return
         val formPost = connection?.server?.extensions?.any { it.startsWith("$FORM_POST_EXTENSION:") } == true
+        val trackDownloads = !noDownload && playlistDownloads
+        val outsideIds = if (trackDownloads) {
+            val index = library?.index
+            val canFetch = fetches != null
+            songs.filter { it.isExternal || app.winters.octo.desktop.library.isOutsideSong(it, index, canFetch) }.map { it.id }.distinct()
+        } else {
+            emptyList()
+        }
         scope.launch {
             try {
-                val made = client.createPlaylist(name.trim(), songs.map { it.id }, formPost)
+                val made = client.createPlaylist(name.trim(), songs.map { it.id }, formPost, noDownload = noDownload)
+                outsideIds.forEach { fetches?.trackStarted(it) }
                 refreshPlaylists()
                 then(made?.id)
             } catch (e: SubsonicException) {

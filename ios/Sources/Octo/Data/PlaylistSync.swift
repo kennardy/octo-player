@@ -39,6 +39,8 @@ final class PlaylistSync {
     @ObservationIgnored private var steps: PlaylistSteps!
     /// Edits waiting to be sent, by playlist.
     @ObservationIgnored private var waits: [String: Task<Void, Never>] = [:]
+    /// Duplicated local playlists that should be created with `octoNoDownload=1`.
+    @ObservationIgnored private var noDownloadCreates: Set<String> = []
     /// When the server's playlists were last brought together with the phone's.
     @ObservationIgnored private var reconciledAt: Int64 = 0
     /// Reads the signed-in account as the family sees it, loading it when not loaded yet (set by AccountHooks).
@@ -73,6 +75,9 @@ final class PlaylistSync {
             }
             self.publicByServerId = pub
             self.hiddenPersonalByServerId = hidden
+        }
+        steps.consumeNoDownload = { [weak self] localId in
+            self?.noDownloadCreates.remove(localId) != nil
         }
         // A backup put back sets the choice in the same place; the switch follows it.
         choiceWatch = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -149,6 +154,10 @@ final class PlaylistSync {
             await serially(server) { await self.steps.reconcile(server.playlistServer, deleted: self.deleted(server.account)) }
             folders.freshen()
         }
+    }
+
+    func markNoDownload(_ localId: String) {
+        noDownloadCreates.insert(localId)
     }
 
     /// A playlist was made on the phone. With saving new playlists turned on, it is made on the

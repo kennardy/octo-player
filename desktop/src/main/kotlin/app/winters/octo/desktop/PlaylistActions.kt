@@ -247,7 +247,7 @@ fun AppState.duplicatePlaylist(playlist: Playlist) {
             return@launch
         }
         val name = playlistCopyName(playlist.name)
-        createPlaylist(name, songs) { id -> if (id != null) notice = copiedMessage(name) }
+        createPlaylist(name, songs, noDownload = true) { id -> if (id != null) notice = copiedMessage(name) }
     }
 }
 
@@ -341,11 +341,21 @@ fun AppState.addSongsToPlaylist(playlist: Playlist, songs: List<Song>) {
     val taken = songsFor(playlist, songs, playlistSongs)
     if (taken.isEmpty()) return
     val formPost = formPost
+    val trackDownloads = playlistDownloads
+    val outsideIds = if (trackDownloads) {
+        val index = library?.index
+        val canFetch = fetches != null
+        taken.filter { it.isExternal || app.winters.octo.desktop.library.isOutsideSong(it, index, canFetch) }.map { it.id }.distinct()
+    } else {
+        emptyList()
+    }
     usedPlaylist(playlist.id)
     scope.launch {
         try {
             val skipped = ArrayList<String>()
             client.updatePlaylist(playlist.id, songIdsToAdd = taken.map { it.id }, formPost = formPost, skipped = { skipped += it })
+            val skippedSet = skipped.toHashSet()
+            outsideIds.filterNot { it in skippedSet }.forEach { fetches?.trackStarted(it) }
             // Songs the server could not keep (octoSkipped) are named once.
             notice = if (skipped.isEmpty()) addedMessage(playlist.name, taken.size) else PlaylistFolderWords.SKIPPED_SONGS
             refreshPlaylists()

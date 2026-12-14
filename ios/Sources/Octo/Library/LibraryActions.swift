@@ -924,6 +924,21 @@ final class LibraryActions {
                 playlists.removeRows(playlist.id, itemIds: rows)
             }
         }
+        if session.playlistDownloads {
+            let findIds = Array(Set(trackIds.filter(isFind)))
+            if !findIds.isEmpty {
+                let library = self.library
+                let downloads = data.downloads
+                Task {
+                    let tracks = await library.songs(ids: findIds)
+                    for track in tracks where track.isFound {
+                        var song = track.asSong
+                        song.id = findServerId(track.id)
+                        await downloads.trackStarred(song)
+                    }
+                }
+            }
+        }
     }
 
     /// Makes a playlist with the songs (each once) and says so.
@@ -934,6 +949,19 @@ final class LibraryActions {
         var seen = Set<String>()
         let songs = playlistAddable(tracks, isFind: \.isFound, findsGoIn: state.findsGoIn).filter { seen.insert($0.id).inserted }
         let id = data.playlists.create(trimmed, trackIds: songs.map(\.id), in: folderId)
+        if session.playlistDownloads {
+            let outside = songs.filter(\.isFound)
+            if !outside.isEmpty {
+                let downloads = data.downloads
+                Task {
+                    for track in outside {
+                        var song = track.asSong
+                        song.id = findServerId(track.id)
+                        await downloads.trackStarred(song)
+                    }
+                }
+            }
+        }
         if !songs.isEmpty {
             state.markRecent(id)
             router.show(addedMessage(trimmed, songs.count))
@@ -965,7 +993,7 @@ final class LibraryActions {
         Task {
             let ids = await state.playlistTracks(playlist.id).map(\.track.id)
             let name = playlistCopyName(playlist.name)
-            data.playlists.create(name, trackIds: ids)
+            data.playlists.create(name, trackIds: ids, noDownload: true)
             router.show(copiedMessage(name))
         }
     }

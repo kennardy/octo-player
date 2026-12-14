@@ -262,4 +262,22 @@ class PlaylistStreamTest {
         assertEquals("pl1", made?.id)
         assertEquals(emptyList<Song>(), made?.entry)
     }
+
+    // Duplicating a streaming playlist sends octoNoDownload=1 on createPlaylist and every follow-up batch.
+    @Test
+    fun noDownloadFlagIsSentOnCreateAndFollowUpBatches() = runBlocking {
+        server.dispatcher = object : mockwebserver3.Dispatcher() {
+            override fun dispatch(request: RecordedRequest) = ok(""","playlist":{"id":"pl9","name":"Copy"}""")
+        }
+        client().createPlaylist("Copy", ids(151), formPost = false, noDownload = true)
+        val requests = takeAll()
+        assertEquals(2, requests.size)
+        requests.forEach { req ->
+            assertTrue("expected octoNoDownload=1 in ${params(req)}", (OCTO_NO_DOWNLOAD_PARAM to "1") in params(req))
+        }
+        client().createPlaylist("Regular", ids(2), formPost = false, noDownload = false)
+        val regular = takeAll()
+        assertEquals(1, regular.size)
+        assertTrue((OCTO_NO_DOWNLOAD_PARAM to "1") !in params(regular.single()))
+    }
 }

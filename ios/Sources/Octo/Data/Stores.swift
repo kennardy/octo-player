@@ -173,9 +173,10 @@ final class PlaylistStore {
     /// they go in too, and a playlist holding one is saved to the server at once, so they keep
     /// playing; otherwise only library songs go in.
     @discardableResult
-    func create(_ name: String, trackIds: [String] = [], in folderId: String? = nil) -> String {
+    func create(_ name: String, trackIds: [String] = [], in folderId: String? = nil, noDownload: Bool = false) -> String {
         let id = UUID().uuidString.lowercased()
         let findsGoIn = sync.findsGoIn
+        if noDownload { sync.markNoDownload(id) }
         Task {
             _ = try? await createWithId(id, name: name, trackIds: trackIds, in: folderId, findsGoIn: findsGoIn)
         }

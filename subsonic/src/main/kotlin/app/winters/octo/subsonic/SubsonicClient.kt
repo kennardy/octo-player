@@ -927,12 +927,17 @@ class SubsonicClient(
     // server older than API 1.14, which sends nothing back). `formPost`
     // sends the params in a form body, for a server that lists that
     // extension; otherwise a long list goes in batches.
-    suspend fun createPlaylist(name: String, songIds: List<String>, formPost: Boolean = false): PlaylistWithSongs? {
-        val (first, rest) = createPaged(name, PagedValues.of(songIds), formPost)
+    suspend fun createPlaylist(
+        name: String,
+        songIds: List<String>,
+        formPost: Boolean = false,
+        noDownload: Boolean = false,
+    ): PlaylistWithSongs? {
+        val (first, rest) = createPaged(name, PagedValues.of(songIds), formPost, noDownload = noDownload)
         val created = decode(sendCall(first, formPost), null, CreatedPlaylist.serializer(), null).playlist
         if (rest.any()) {
             val id = created?.id ?: throw SubsonicException.Server(0, "The server did not say the new playlist's id")
-            addSongsPaged(id, rest).forEach { sendCall(it, formPost) }
+            addSongsPaged(id, rest, noDownload = noDownload).forEach { sendCall(it, formPost) }
         }
         return created
     }
@@ -947,12 +952,13 @@ class SubsonicClient(
         songs: PagedValues,
         formPost: Boolean = false,
         skipped: (List<String>) -> Unit = {},
+        noDownload: Boolean = false,
     ): PlaylistWithSongs? {
-        val (first, rest) = createPaged(name, songs, formPost)
+        val (first, rest) = createPaged(name, songs, formPost, noDownload = noDownload)
         val created = sendForHead(first, formPost, head = true, skipped = skipped)
         if (rest.any()) {
             val id = created?.id ?: throw SubsonicException.Server(0, "The server did not say the new playlist's id")
-            addSongsPaged(id, rest).forEach { sendForHead(it, formPost, skipped = skipped) }
+            addSongsPaged(id, rest, noDownload = noDownload).forEach { sendForHead(it, formPost, skipped = skipped) }
         }
         return created
     }
@@ -1000,6 +1006,7 @@ class SubsonicClient(
         songsToRemove: List<Pair<String, Int>> = emptyList(),
         formPost: Boolean = false,
         skipped: (List<String>) -> Unit = {},
+        noDownload: Boolean = false,
     ) {
         updatePaged(
             id, name, comment, public,
@@ -1007,6 +1014,7 @@ class SubsonicClient(
             PagedValues.of(songIndexesToRemove.map { "$it" }),
             PagedValues.of(songsToRemove.map { (song, copy) -> "$song@$copy" }),
             formPost,
+            noDownload = noDownload,
         ).forEach { call -> skippedInBody(sendCall(call, formPost)).takeIf { it.isNotEmpty() }?.let(skipped) }
     }
 
@@ -1023,8 +1031,12 @@ class SubsonicClient(
         songsToRemove: PagedValues = NO_VALUES,
         formPost: Boolean = false,
         skipped: (List<String>) -> Unit = {},
+        noDownload: Boolean = false,
     ) {
-        updatePaged(id, name, comment, public, songIdsToAdd, songIndexesToRemove, songsToRemove, formPost).forEach {
+        updatePaged(
+            id, name, comment, public, songIdsToAdd, songIndexesToRemove, songsToRemove, formPost,
+            noDownload = noDownload,
+        ).forEach {
             sendForHead(it, formPost, skipped = skipped)
         }
     }

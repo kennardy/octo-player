@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -87,6 +88,14 @@ class PlaylistSync @Inject constructor(
 
     // Edits waiting to be sent, by playlist.
     private val waits = HashMap<String, Job>()
+
+    // Local playlists created by duplicating an existing playlist: created on the server
+    // with octoNoDownload=1 so duplicating a streaming playlist does not queue bulk downloads.
+    private val noDownloadCreates = ConcurrentHashMap.newKeySet<String>()
+
+    fun markNoDownload(localId: String) {
+        noDownloadCreates.add(localId)
+    }
 
     // Whether a server is signed in, so a playlist can be saved to it.
     val available: Flow<Boolean> = sessions.state.map { it is SessionState.SignedIn }
@@ -227,7 +236,7 @@ class PlaylistSync @Inject constructor(
             if (playlist.sourceId != server.sourceId) return@withLock
             failureOf {
                 when {
-                    playlist.serverId == null -> steps.create(server, playlist)
+                    playlist.serverId == null -> steps.create(server, playlist, noDownload = noDownloadCreates.remove(localId))
                     playlist.edited -> steps.push(server, playlist)
                 }
             }

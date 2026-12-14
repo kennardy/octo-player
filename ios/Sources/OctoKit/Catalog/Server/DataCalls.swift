@@ -61,15 +61,19 @@ func replaceParams(_ playlistId: String, ifStamp: String?, ownIds: Bool) -> [Pla
 /// The calls that make a new playlist: the first batch goes with the name, and the rest are added
 /// once the server says the new id.
 public func createCalls(_ name: String, _ songIds: [String], formPost: Bool,
-                        perCall: Int = playlistSongsPerCall) -> (first: PlaylistCall, rest: [[String]]) {
+                        perCall: Int = playlistSongsPerCall, noDownload: Bool = false) -> (first: PlaylistCall, rest: [[String]]) {
     let batches = songBatches(songIds, formPost: formPost, perCall: perCall)
-    return (PlaylistCall("createPlaylist", [.init("name", name)] + batches[0].map { .init("songId", $0) }), Array(batches.dropFirst()))
+    var params: [PlaylistCall.Param] = [.init("name", name)]
+    if noDownload { params.append(.init(octoNoDownloadParam, "1")) }
+    return (PlaylistCall("createPlaylist", params + batches[0].map { .init("songId", $0) }), Array(batches.dropFirst()))
 }
 
 /// One updatePlaylist call per batch, each adding its songs to the end.
-public func addSongsCalls(_ playlistId: String, _ batches: [[String]]) -> [PlaylistCall] {
+public func addSongsCalls(_ playlistId: String, _ batches: [[String]], noDownload: Bool = false) -> [PlaylistCall] {
     batches.filter { !$0.isEmpty }.map { batch in
-        PlaylistCall("updatePlaylist", [.init("playlistId", playlistId)] + batch.map { .init("songIdToAdd", $0) })
+        var params: [PlaylistCall.Param] = [.init("playlistId", playlistId)]
+        if noDownload { params.append(.init(octoNoDownloadParam, "1")) }
+        return PlaylistCall("updatePlaylist", params + batch.map { .init("songIdToAdd", $0) })
     }
 }
 
@@ -77,16 +81,17 @@ public func addSongsCalls(_ playlistId: String, _ batches: [[String]]) -> [Playl
 /// and may repeat; added songs go to the end. Songs past the first batch follow in calls of their own.
 public func updateCalls(_ playlistId: String, name: String?, comment: String?, isPublic: Bool?, songIdsToAdd: [String],
                         songIndexesToRemove: [Int], songsToRemove: [SongToRemove] = [], formPost: Bool,
-                        perCall: Int = playlistSongsPerCall) -> [PlaylistCall] {
+                        perCall: Int = playlistSongsPerCall, noDownload: Bool = false) -> [PlaylistCall] {
     let batches = songBatches(songIdsToAdd, formPost: formPost, perCall: perCall)
     var params: [PlaylistCall.Param] = [.init("playlistId", playlistId)]
     if let name { params.append(.init("name", name)) }
     if let comment { params.append(.init("comment", comment)) }
     if let isPublic { params.append(.init("public", isPublic ? "true" : "false")) }
+    if noDownload { params.append(.init(octoNoDownloadParam, "1")) }
     params += songIndexesToRemove.map { .init("songIndexToRemove", "\($0)") }
     params += songsToRemove.map { .init("octoSongToRemove", "\($0.id)@\($0.copy)") }
     params += batches[0].map { .init("songIdToAdd", $0) }
-    return [PlaylistCall("updatePlaylist", params)] + addSongsCalls(playlistId, Array(batches.dropFirst()))
+    return [PlaylistCall("updatePlaylist", params)] + addSongsCalls(playlistId, Array(batches.dropFirst()), noDownload: noDownload)
 }
 
 /// A playlist as the server lists it, with its songs when asked for one.
@@ -278,19 +283,19 @@ extension SubsonicClient {
 
     /// Makes a playlist with these songs in this order, and answers with it as the server now has
     /// it (nil from a server older than API 1.14, which sends nothing back).
-    public func makePlaylist(name: String, songIds: [String], formPost: Bool = false) async throws -> ServerPlaylistInfo? {
-        try await makePlaylistNoting(name: name, songIds: songIds, formPost: formPost).playlist
+    public func makePlaylist(name: String, songIds: [String], formPost: Bool = false, noDownload: Bool = false) async throws -> ServerPlaylistInfo? {
+        try await makePlaylistNoting(name: name, songIds: songIds, formPost: formPost, noDownload: noDownload).playlist
     }
 
     /// The same, with the ids a server listing octoPlaylistSongs says it left out (octoSkipped).
-    public func makePlaylistNoting(name: String, songIds: [String], formPost: Bool = false) async throws
+    public func makePlaylistNoting(name: String, songIds: [String], formPost: Bool = false, noDownload: Bool = false) async throws
         -> (playlist: ServerPlaylistInfo?, skipped: [String]) {
-        let (first, rest) = createCalls(name, songIds, formPost: formPost)
+        let (first, rest) = createCalls(name, songIds, formPost: formPost, noDownload: noDownload)
         let answer = try await run(first, formPost: formPost, as: MadeAnswer.self)
         var skipped = answer.skipped
         if !rest.isEmpty {
             guard let id = answer.playlist?.id else { throw OctoError.server(code: 0, message: "The server did not say the new playlist's id") }
-            for call in addSongsCalls(id, rest) { skipped += try await run(call, formPost: formPost, as: SkippedAnswer.self).skipped }
+            for call in addSongsCalls(id, rest, noDownload: noDownload) { skipped += try await run(call, formPost: formPost, as: SkippedAnswer.self).skipped }
         }
         return (answer.playlist, skipped)
     }
@@ -315,10 +320,11 @@ extension SubsonicClient {
     @discardableResult
     public func updatePlaylist(_ id: String, name: String? = nil, comment: String? = nil, isPublic: Bool? = nil,
                                songIdsToAdd: [String] = [], songIndexesToRemove: [Int] = [], songsToRemove: [SongToRemove] = [],
-                               formPost: Bool = false) async throws -> [String] {
+                               formPost: Bool = false, noDownload: Bool = false) async throws -> [String] {
         var skipped: [String] = []
         for call in updateCalls(id, name: name, comment: comment, isPublic: isPublic, songIdsToAdd: songIdsToAdd,
-                                songIndexesToRemove: songIndexesToRemove, songsToRemove: songsToRemove, formPost: formPost) {
+                                songIndexesToRemove: songIndexesToRemove, songsToRemove: songsToRemove, formPost: formPost,
+                                noDownload: noDownload) {
             skipped += try await run(call, formPost: formPost, as: SkippedAnswer.self).skipped
         }
         return skipped

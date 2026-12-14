@@ -30,6 +30,14 @@ const val OCTO_INSTANT_HEARTS = "octoInstantHearts"
 // adding it to Favorites.
 const val OCTO_NO_FAVORITE_PARAM = "octoNoFavorite"
 
+// The OpenSubsonic extension advertised when the server queues background
+// downloads for outside songs added to playlists.
+const val OCTO_PLAYLIST_DOWNLOADS = "octoPlaylistDownloads"
+
+// Query flag telling `createPlaylist` / `updatePlaylist` not to queue
+// automatic background downloads (used when duplicating a streaming playlist).
+const val OCTO_NO_DOWNLOAD_PARAM = "octoNoDownload"
+
 // Where one download on the server has got to.
 enum class AcquisitionStage(val wire: String) {
     Queued("queued"),

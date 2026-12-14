@@ -296,14 +296,34 @@ internal fun replaceSongsPaged(
 
 // The first call that makes a new playlist, as createCalls makes it, and
 // the batches to add once the server says the new id.
-internal fun createPaged(name: String, songs: PagedValues, formPost: Boolean, perCall: Int = PLAYLIST_SONGS_PER_CALL): Pair<PagedCall, Sequence<PagedValues>> {
+internal fun createPaged(
+    name: String,
+    songs: PagedValues,
+    formPost: Boolean,
+    perCall: Int = PLAYLIST_SONGS_PER_CALL,
+    noDownload: Boolean = false,
+): Pair<PagedCall, Sequence<PagedValues>> {
     val batches = batchesOf(songs, formPost, perCall)
-    return PagedCall("createPlaylist", listOf("name" to name), listOf("songId" to batches.first())) to batches.drop(1)
+    val params = buildList {
+        add("name" to name)
+        if (noDownload) add(OCTO_NO_DOWNLOAD_PARAM to "1")
+    }
+    return PagedCall("createPlaylist", params, listOf("songId" to batches.first())) to batches.drop(1)
 }
 
 // An updatePlaylist call per batch of songs to add, as addSongsCalls makes them.
-internal fun addSongsPaged(playlistId: String, batches: Sequence<PagedValues>): Sequence<PagedCall> =
-    batches.filter { it.size > 0 }.map { PagedCall("updatePlaylist", listOf("playlistId" to playlistId), listOf("songIdToAdd" to it)) }
+internal fun addSongsPaged(
+    playlistId: String,
+    batches: Sequence<PagedValues>,
+    noDownload: Boolean = false,
+): Sequence<PagedCall> =
+    batches.filter { it.size > 0 }.map {
+        val params = buildList {
+            add("playlistId" to playlistId)
+            if (noDownload) add(OCTO_NO_DOWNLOAD_PARAM to "1")
+        }
+        PagedCall("updatePlaylist", params, listOf("songIdToAdd" to it))
+    }
 
 // The calls for updatePlaylist, as updateCalls makes them: every removal
 // goes in the first call with the first batch of songs to add, the other
@@ -318,6 +338,7 @@ internal fun updatePaged(
     songsToRemove: PagedValues,
     formPost: Boolean,
     perCall: Int = PLAYLIST_SONGS_PER_CALL,
+    noDownload: Boolean = false,
 ): Sequence<PagedCall> {
     val batches = batchesOf(songIdsToAdd, formPost, perCall)
     val params = buildList {
@@ -325,13 +346,14 @@ internal fun updatePaged(
         name?.let { add("name" to it) }
         comment?.let { add("comment" to it) }
         public?.let { add("public" to "$it") }
+        if (noDownload) add(OCTO_NO_DOWNLOAD_PARAM to "1")
     }
     val first = PagedCall(
         "updatePlaylist",
         params,
         listOf("songIndexToRemove" to songIndexesToRemove, "octoSongToRemove" to songsToRemove, "songIdToAdd" to batches.first()),
     )
-    return sequenceOf(first) + addSongsPaged(playlistId, batches.drop(1))
+    return sequenceOf(first) + addSongsPaged(playlistId, batches.drop(1), noDownload = noDownload)
 }
 
 // The values in the batches songBatches makes: all at once in a form body

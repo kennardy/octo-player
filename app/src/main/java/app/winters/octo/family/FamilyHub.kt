@@ -18,6 +18,7 @@ import app.winters.octo.data.accountId
 import app.winters.octo.subsonic.FamilyMe
 import app.winters.octo.subsonic.OCTO_FAMILY
 import app.winters.octo.subsonic.OCTO_INSTANT_HEARTS
+import app.winters.octo.subsonic.OCTO_PLAYLIST_DOWNLOADS
 import app.winters.octo.subsonic.RequestQuality
 import app.winters.octo.subsonic.SubsonicException
 import app.winters.octo.subsonic.removeFromMyLibrary
@@ -47,6 +48,9 @@ val Session.family: Boolean get() = "$OCTO_FAMILY:1" in extensions
 
 // Whether a session's server supports persistent instant hearts on outside songs.
 val Session.instantHearts: Boolean get() = "$OCTO_INSTANT_HEARTS:1" in extensions
+
+// Whether a session's server automatically downloads outside songs added to playlists.
+val Session.playlistDownloads: Boolean get() = "$OCTO_PLAYLIST_DOWNLOADS:1" in extensions
 
 // What the app was opened for from outside: the Family screen (a notice
 // tapped), or a family link (an invite, or a sign-in from another device).
@@ -156,6 +160,9 @@ class FamilyHub @Inject constructor(
 
     // Whether instant hearts apply for this account (server supports it and account downloads directly).
     val instantHearts: Boolean get() = session()?.instantHearts == true && outside.addLabel == null
+
+    // Whether the server automatically queues background downloads when adding outside songs to playlists.
+    val playlistDownloads: Boolean get() = session()?.playlistDownloads == true && outside.addLabel == null
 
     val removesFromMine: Boolean get() = session()?.family == true && offersRemoveFromMyLibrary(model.me)
 

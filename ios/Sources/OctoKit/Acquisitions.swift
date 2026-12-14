@@ -25,6 +25,14 @@ public let octoInstantHearts = "octoInstantHearts"
 /// Query flag telling `rest/star` to download an outside song without adding it to Favorites.
 public let octoNoFavoriteParam = "octoNoFavorite"
 
+/// The OpenSubsonic extension advertised when the server queues background downloads for outside
+/// songs added to playlists.
+public let octoPlaylistDownloads = "octoPlaylistDownloads"
+
+/// Query flag telling `createPlaylist` / `updatePlaylist` not to queue automatic background
+/// downloads (used when duplicating an existing streaming playlist).
+public let octoNoDownloadParam = "octoNoDownload"
+
 /// Where one download on the server has got to.
 public enum AcquisitionStage: String, Sendable {
     case queued, searching, downloading, verifying, importing, done, failed

@@ -15,7 +15,10 @@ import app.winters.octo.catalog.UserDao
 import app.winters.octo.catalog.WorkOwners
 import app.winters.octo.data.SessionRepository
 import app.winters.octo.data.SessionState
+import app.winters.octo.discovery.Downloads
+import app.winters.octo.family.FamilyHub
 import app.winters.octo.playlists.PlaylistSync
+import dagger.Lazy
 import app.winters.octo.catalog.isFind
 import app.winters.octo.playlists.PlaylistFolderStore
 import app.winters.octo.playlists.PlaylistFolderTree
@@ -60,6 +63,8 @@ class PlaylistStore @Inject constructor(
     private val findMap: FindMap,
     private val folders: PlaylistFolderStore,
     private val feedback: Feedback,
+    private val family: FamilyHub,
+    private val downloads: Lazy<Downloads>,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val online = db.onlineDao()
@@ -108,6 +113,17 @@ class PlaylistStore @Inject constructor(
         feedback.show(PlaylistFolderWords.SAVED_FOR_FINDS)
     }
 
+    private suspend fun trackAddedFinds(trackIds: List<String>) {
+        if (!family.playlistDownloads) return
+        val findIds = trackIds.filter(::isFind).distinct()
+        if (findIds.isEmpty()) return
+        val rows = findIds.chunked(PAGE).flatMap { online.byIds(it) }
+        val dl = downloads.get()
+        for (row in rows) {
+            dl.trackStarredFind(row.id, row.title)
+        }
+    }
+
     // Makes a playlist, with the songs in it if any are given (library songs
     // only, in the order given), and gives back the id it will have.
     fun create(name: String, trackIds: List<String> = emptyList()): String {
@@ -119,7 +135,10 @@ class PlaylistStore @Inject constructor(
                 sync.created(id)
             } else {
                 createWith(id, name, now) { emit -> songPages(trackIds).invoke { emit(it.map { s -> NewItem(s.trackId, s.relinkKey) }) } }
-                if (trackIds.any(::isFind)) saveForFinds(id)
+                if (trackIds.any(::isFind)) {
+                    saveForFinds(id)
+                    trackAddedFinds(trackIds)
+                }
             }
         }
         return id
@@ -165,7 +184,7 @@ class PlaylistStore @Inject constructor(
         val pinned = sets.pin(owner, sourceId) ?: return null
         val finds = findsOpen
         val id = try {
-            createFrom(name) { emit ->
+            createFromInternal(name, noDownload = true) { emit ->
                 sets.walk(pinned) { page ->
                     val library = catalog.tracksByIdsUnordered(page.map { it.trackId }.distinct()).associateBy { it.id }
                     emit(
@@ -189,9 +208,17 @@ class PlaylistStore @Inject constructor(
     // a page to a transaction, and shown in one step, so a reader never
     // sees part of them; the playlist shows empty until then. Answers the
     // new playlist's id.
-    suspend fun createFrom(name: String, pages: suspend (suspend (List<NewItem>) -> Unit) -> Unit): String {
+    suspend fun createFrom(name: String, pages: suspend (suspend (List<NewItem>) -> Unit) -> Unit): String =
+        createFromInternal(name, noDownload = false, pages = pages)
+
+    private suspend fun createFromInternal(
+        name: String,
+        noDownload: Boolean,
+        pages: suspend (suspend (List<NewItem>) -> Unit) -> Unit,
+    ): String {
         val id = UUID.randomUUID().toString()
         val now = System.currentTimeMillis()
+        if (noDownload) sync.markNoDownload(id)
         if (sets.create(PlaylistEntity(id, name.trim(), createdAt = now, updatedAt = now), songs.heldItems(pages))) sync.created(id)
         return id
     }
@@ -223,7 +250,10 @@ class PlaylistStore @Inject constructor(
             val rows = edits.add(id, songPages(trackIds), distinct = false, newOnly = false, now = System.currentTimeMillis())
                 ?: return@launch
             sync.changed(id)
-            if (trackIds.any(::isFind)) saveForFinds(id)
+            if (trackIds.any(::isFind)) {
+                saveForFinds(id)
+                trackAddedFinds(trackIds)
+            }
             added(rows)
         }
     }

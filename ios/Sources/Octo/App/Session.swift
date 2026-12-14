@@ -51,6 +51,10 @@ final class Session {
     /// Whether the server in use supports persistent instant hearts on outside songs.
     var instantHearts: Bool { client != nil && extensions.contains("\(octoInstantHearts):1") }
 
+    /// Whether the server in use automatically queues background downloads for outside songs
+    /// added to playlists.
+    var playlistDownloads: Bool { client != nil && extensions.contains("\(octoPlaylistDownloads):1") }
+
     /// What the server in use does with songs found online, as its extensions last said.
     var outsideMusic: OutsideMusic { outsideMusicOf(extensions) }
 
