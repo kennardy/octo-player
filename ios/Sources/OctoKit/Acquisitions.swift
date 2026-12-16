@@ -33,6 +33,10 @@ public let octoPlaylistDownloads = "octoPlaylistDownloads"
 /// downloads (used when duplicating an existing streaming playlist).
 public let octoNoDownloadParam = "octoNoDownload"
 
+/// The OpenSubsonic extension advertised when the server attaches YouTube Music global play counts
+/// (`globalPlayCount`) to songs and serves `rest/getGlobalPlayCounts`.
+public let octoGlobalPlays = "octoGlobalPlays"
+
 /// Where one download on the server has got to.
 public enum AcquisitionStage: String, Sendable {
     case queued, searching, downloading, verifying, importing, done, failed

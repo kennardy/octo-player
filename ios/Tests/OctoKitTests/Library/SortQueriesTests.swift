@@ -11,6 +11,7 @@ import Testing
         "t.rating = 0", "t.rating", "EXISTS(SELECT 1 FROM liked_track lk WHERE lk.trackId = t.id)",
         "(SELECT lk.likedAt FROM liked_track lk WHERE lk.trackId = t.id) IS NULL",
         "(SELECT lk.likedAt FROM liked_track lk WHERE lk.trackId = t.id)",
+        "t.globalPlayCount IS NULL", "t.globalPlayCount",
     ]
     private let albumKeys: Set<String> = [
         "a.sortKey", "COALESCE(ar.sortKey, LOWER(a.artist))", "a.id", "a.year IS NULL", "a.year", "a.addedAt", "a.songCount", "a.durationMs",
@@ -111,6 +112,7 @@ import Testing
         for descending in [false, true] {
             #expect(orderOf(songQuery(.year, descending: descending, scope: .all).sql).hasPrefix("t.year IS NULL, t.year"))
             #expect(orderOf(songQuery(.rating, descending: descending, scope: .all).sql).hasPrefix("t.rating = 0, t.rating"))
+            #expect(orderOf(songQuery(.mostPopular, descending: descending, scope: .all).sql).hasPrefix("t.globalPlayCount IS NULL, t.globalPlayCount"))
             #expect(orderOf(albumQuery(.year, descending: descending).sql).hasPrefix("a.year IS NULL, a.year"))
         }
         #expect(orderOf(songQuery(.rating, descending: false, scope: .all).sql)

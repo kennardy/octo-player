@@ -38,12 +38,14 @@ public struct LibraryTrack: TableRow, Hashable, Identifiable {
     public var rating: Int
     /// True when a copy is marked explicit, false when clean, nil when nothing says.
     public var explicit: Bool?
+    /// Global play count from YouTube Music (`octoGlobalPlays`), nil when unknown.
+    public var globalPlayCount: Int64?
 
     public init(id: String, sourceId: String, nativeId: String, title: String, searchKey: String, sortKey: String,
                 artist: String, artistId: String, album: String, albumId: String, trackNo: Int? = nil, discNo: Int? = nil,
                 year: Int? = nil, durationMs: Int64, addedAt: Int64, mimeType: String? = nil, sizeBytes: Int64? = nil,
                 artwork: String? = nil, uri: String? = nil, albumOrder: Int = 0, relinkKey: String = "", genre: String = "",
-                onPhone: Bool = true, rating: Int = 0, explicit: Bool? = nil) {
+                onPhone: Bool = true, rating: Int = 0, explicit: Bool? = nil, globalPlayCount: Int64? = nil) {
         self.id = id
         self.sourceId = sourceId
         self.nativeId = nativeId
@@ -69,16 +71,18 @@ public struct LibraryTrack: TableRow, Hashable, Identifiable {
         self.onPhone = onPhone
         self.rating = rating
         self.explicit = explicit
+        self.globalPlayCount = globalPlayCount
     }
 
     public static let table = "track"
     public static let columns = ["id", "sourceId", "nativeId", "title", "searchKey", "sortKey", "artist", "artistId", "album",
                                  "albumId", "trackNo", "discNo", "year", "durationMs", "addedAt", "mimeType", "sizeBytes",
-                                 "artwork", "uri", "albumOrder", "relinkKey", "genre", "onPhone", "rating", "explicit"]
+                                 "artwork", "uri", "albumOrder", "relinkKey", "genre", "onPhone", "rating", "explicit",
+                                 "globalPlayCount"]
 
     public var values: [any SQLBindable] {
         [id, sourceId, nativeId, title, searchKey, sortKey, artist, artistId, album, albumId, trackNo, discNo, year, durationMs,
-         addedAt, mimeType, sizeBytes, artwork, uri, albumOrder, relinkKey, genre, onPhone, rating, explicit]
+         addedAt, mimeType, sizeBytes, artwork, uri, albumOrder, relinkKey, genre, onPhone, rating, explicit, globalPlayCount]
     }
 
     public init(row: SQLRow) {
@@ -107,6 +111,7 @@ public struct LibraryTrack: TableRow, Hashable, Identifiable {
         onPhone = row.bool("onPhone")
         rating = row.int("rating")
         explicit = row.optionalBool("explicit")
+        globalPlayCount = row.optionalInt64("globalPlayCount").flatMap { $0 > 0 ? $0 : nil }
     }
 }
 
@@ -277,6 +282,8 @@ public struct SourceTrack: TableRow, Hashable, Identifiable {
     public var mbArtistIds: String
     /// A server copy in the signed-in family member's own library.
     public var personal: Bool
+    /// Global play count from YouTube Music (`octoGlobalPlays`), nil when unknown.
+    public var globalPlayCount: Int64?
 
     public init(id: String, sourceId: String, nativeId: String, title: String, searchKey: String, sortKey: String,
                 artist: String, artistId: String, album: String, albumId: String, trackNo: Int? = nil, discNo: Int? = nil,
@@ -288,7 +295,8 @@ public struct SourceTrack: TableRow, Hashable, Identifiable {
                 rating: Int? = nil, mergedId: String = "", originalYear: Int? = nil, genres: String = "", artists: String = "",
                 composer: String? = nil, bpm: Int? = nil, comment: String? = nil, explicit: Bool? = nil,
                 discTitle: String? = nil, mbRecordingId: String? = nil, mbAlbumId: String? = nil,
-                mbReleaseGroupId: String? = nil, mbArtistIds: String = "", personal: Bool = false) {
+                mbReleaseGroupId: String? = nil, mbArtistIds: String = "", personal: Bool = false,
+                globalPlayCount: Int64? = nil) {
         self.id = id
         self.sourceId = sourceId
         self.nativeId = nativeId
@@ -338,6 +346,7 @@ public struct SourceTrack: TableRow, Hashable, Identifiable {
         self.mbReleaseGroupId = mbReleaseGroupId
         self.mbArtistIds = mbArtistIds
         self.personal = personal
+        self.globalPlayCount = globalPlayCount
     }
 
     public static let table = "source_track"
@@ -347,14 +356,14 @@ public struct SourceTrack: TableRow, Hashable, Identifiable {
                                  "playCount", "lastPlayedAt", "starredAt", "trackGain", "albumGain", "trackPeak", "albumPeak",
                                  "baseGain", "fallbackGain", "rating", "mergedId", "originalYear", "genres", "artists",
                                  "composer", "bpm", "comment", "explicit", "discTitle", "mbRecordingId", "mbAlbumId",
-                                 "mbReleaseGroupId", "mbArtistIds", "personal"]
+                                 "mbReleaseGroupId", "mbArtistIds", "personal", "globalPlayCount"]
 
     public var values: [any SQLBindable] {
         [id, sourceId, nativeId, title, searchKey, sortKey, artist, artistId, album, albumId, trackNo, discNo, year, durationMs,
          addedAt, mimeType, sizeBytes, artwork, uri, albumOrder, relinkKey, genre, bitrate, sampleRate, bitDepth, playCount,
          lastPlayedAt, starredAt, trackGain, albumGain, trackPeak, albumPeak, baseGain, fallbackGain, rating, mergedId,
          originalYear, genres, artists, composer, bpm, comment, explicit, discTitle, mbRecordingId, mbAlbumId,
-         mbReleaseGroupId, mbArtistIds, personal]
+         mbReleaseGroupId, mbArtistIds, personal, globalPlayCount]
     }
 
     public init(row: SQLRow) {
@@ -407,6 +416,7 @@ public struct SourceTrack: TableRow, Hashable, Identifiable {
         mbReleaseGroupId = row.optionalString("mbReleaseGroupId")
         mbArtistIds = row.string("mbArtistIds")
         personal = row.bool("personal")
+        globalPlayCount = row.optionalInt64("globalPlayCount").flatMap { $0 > 0 ? $0 : nil }
     }
 }
 

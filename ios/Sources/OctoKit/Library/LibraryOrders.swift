@@ -178,6 +178,9 @@ public func sortFolderSongs(_ songs: [LibraryTrack], _ order: ListOrder) -> [Lib
         return sortedByKey(songs, descending: descending, key: { $0.year }, ties: then({ .text(sortKey($0.album)) }, inAlbum))
     case .length:
         return sortedByKey(songs, descending: descending, key: { $0.durationMs }, ties: ascending({ .text($0.sortKey) }, { .text($0.id) }))
+    case .mostPopular:
+        return sortedByKey(songs, descending: descending, key: { $0.globalPlayCount.flatMap { $0 > 0 ? $0 : nil } },
+                           ties: ascending({ .text($0.sortKey) }, { .text($0.id) }))
     default:
         return descending ? songs.reversed() : songs
     }

@@ -55,6 +55,10 @@ final class Session {
     /// added to playlists.
     var playlistDownloads: Bool { client != nil && extensions.contains("\(octoPlaylistDownloads):1") }
 
+    /// Whether the server in use attaches global play counts (`globalPlayCount`) and serves
+    /// `rest/getGlobalPlayCounts`.
+    var globalPlays: Bool { client != nil && extensions.contains("\(octoGlobalPlays):1") }
+
     /// What the server in use does with songs found online, as its extensions last said.
     var outsideMusic: OutsideMusic { outsideMusicOf(extensions) }
 

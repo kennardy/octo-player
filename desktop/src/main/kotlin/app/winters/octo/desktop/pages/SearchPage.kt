@@ -51,7 +51,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,6 +72,7 @@ import app.winters.octo.design.Txt
 import app.winters.octo.design.hoverLift
 import app.winters.octo.desktop.AppState
 import app.winters.octo.desktop.library.SongColumn
+import app.winters.octo.desktop.library.rememberSorted
 import app.winters.octo.desktop.nav.Page
 import app.winters.octo.desktop.nav.Visit
 import app.winters.octo.desktop.search.SearchFilter
@@ -79,6 +82,7 @@ import app.winters.octo.desktop.search.SearchFound
 import app.winters.octo.desktop.search.SearchState
 import app.winters.octo.desktop.ui.ChoiceButton
 import app.winters.octo.desktop.ui.FailedLine
+import app.winters.octo.desktop.ui.HydrateGlobalPlays
 import app.winters.octo.desktop.ui.LoadingLine
 import app.winters.octo.desktop.ui.LocalBottomRoom
 import app.winters.octo.desktop.ui.PageHeader
@@ -89,6 +93,7 @@ import app.winters.octo.desktop.ui.onRightClick
 import app.winters.octo.desktop.ui.pagePadding
 import app.winters.octo.desktop.ui.playlistMenu
 import app.winters.octo.desktop.ui.rememberListState
+import app.winters.octo.sort.SortOrder
 import app.winters.octo.subsonic.Song
 
 // Search: the same filters as the phone, then the artists, songs, albums
@@ -117,17 +122,24 @@ private fun SearchBody(app: AppState, visit: Visit, fits: CardFits) {
     val done = state as? SearchState.Done
     val found = done?.found
     val online = done?.online ?: OnlinePhase.Done
+    var order by remember(model.text, model.filter) { mutableStateOf<SortOrder?>(null) }
+    val rawSongs = found?.let { tableSongs(it, model.filter) }.orEmpty()
+    val songs = rememberSorted(app, rawSongs, order) ?: rawSongs
+    HydrateGlobalPlays(app, rawSongs, scope = "list", limit = 100)
     // The songs are a song table like every other list: the library's, then
     // those found online, each row saying which. The rest of the page goes
     // above and below it.
     SongTable(
         app,
-        found?.let { tableSongs(it, model.filter) }.orEmpty(),
-        listOf(SongColumn.Number, SongColumn.Title, SongColumn.Artist, SongColumn.Album, SongColumn.Favourite, SongColumn.Length),
+        songs,
+        listOf(SongColumn.Number, SongColumn.Title, SongColumn.Artist, SongColumn.Album, SongColumn.GlobalPlays, SongColumn.Favourite, SongColumn.Length),
         list,
         id = "search",
+        order = order,
+        onSort = { order = it },
+        onResetSort = { order = null },
         marksAlways = app.wantsOnline(),
-        note = found?.let { songsNote(app, it, model.filter, online) },
+        note = if (order == null) found?.let { songsNote(app, it, model.filter, online) } else null,
         footer = { if (found != null) after(app, found, online, fits) },
     ) {
         // The field itself is at the top of the sidebar, on every page.

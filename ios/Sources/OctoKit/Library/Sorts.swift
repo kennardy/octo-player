@@ -17,6 +17,8 @@ public enum SongSort: String, CaseIterable, Sendable {
     case dateLiked = "DateLiked"
     /// As the folder lists them: the server's order, or album by album on the phone.
     case folderOrder = "FolderOrder"
+    /// Global play count (`octoGlobalPlays`), most popular first with unknown counts last.
+    case mostPopular = "MostPopular"
 
     public var label: String {
         switch self {
@@ -32,6 +34,7 @@ public enum SongSort: String, CaseIterable, Sendable {
         case .liked: "Liked"
         case .dateLiked: "Date liked"
         case .folderOrder: "Folder order"
+        case .mostPopular: "Most popular"
         }
     }
 
@@ -244,7 +247,7 @@ public struct ListOrder: Hashable, Sendable {
 
 /// The orders any full list of songs offers.
 private let songSorts: [SongSort] = [
-    .title, .artist, .album, .recentlyAdded, .year, .length, .mostPlayed, .recentlyPlayed, .rating, .liked,
+    .title, .artist, .album, .recentlyAdded, .year, .length, .mostPlayed, .mostPopular, .recentlyPlayed, .rating, .liked,
 ]
 
 /// Every list that can be ordered: the name its order is saved under, the options it offers,
@@ -270,8 +273,8 @@ public enum SortList: String, CaseIterable, Sendable {
     public var options: [SortOption] {
         switch self {
         case .songs, .genreSongs: songSorts.map(SortOption.song)
-        case .liked: [SongSort.dateLiked, .title, .artist, .album, .recentlyAdded].map(SortOption.song)
-        case .folderSongs: [SongSort.folderOrder, .title, .artist, .album, .recentlyAdded, .year, .length].map(SortOption.song)
+        case .liked: [SongSort.dateLiked, .title, .artist, .album, .recentlyAdded, .mostPopular].map(SortOption.song)
+        case .folderSongs: [SongSort.folderOrder, .title, .artist, .album, .recentlyAdded, .year, .length, .mostPopular].map(SortOption.song)
         case .albums: AlbumSort.allCases.map(SortOption.album)
         case .artistAlbums: [AlbumSort.year, .title, .mostPlayed].map(SortOption.album)
         case .artists: ArtistSort.allCases.map(SortOption.artist)
@@ -361,7 +364,7 @@ public func sortScale(_ option: SortOption) -> SortScale {
         case .title, .artist, .album: .name
         case .recentlyAdded, .year, .recentlyPlayed, .dateLiked: .date
         case .length: .length
-        case .mostPlayed: .amount
+        case .mostPlayed, .mostPopular: .amount
         case .rating: .rating
         case .liked: .liked
         case .folderOrder: .listed

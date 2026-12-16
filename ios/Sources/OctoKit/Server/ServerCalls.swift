@@ -171,6 +171,31 @@ extension SubsonicClient {
         )
         return body.octoListening
     }
+
+    /// Reads cached YouTube Music global play counts for up to 100 items and triggers background
+    /// refresh on an Octo server listing `octoGlobalPlays:1`.
+    public func getGlobalPlayCounts(
+        items: [GlobalPlayCountQueryItem],
+        scope: GlobalPlaysScope = .list
+    ) async throws -> GlobalPlayCountsResponse {
+        guard !items.isEmpty else { return GlobalPlayCountsResponse() }
+        struct Body: Encodable {
+            let scope: String
+            let items: [GlobalPlayCountQueryItem]
+        }
+        let body = Body(scope: scope.rawValue, items: Array(items.prefix(100)))
+        var req = request(url("getGlobalPlayCounts"), timeout: 15)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONEncoder().encode(body)
+        let data = try await exchange(req, endpoint: "getGlobalPlayCounts")
+        return try Self.decodeGlobalPlayCounts(data)
+    }
+
+    /// Parses a `rest/getGlobalPlayCounts` Subsonic JSON response.
+    public static func decodeGlobalPlayCounts(_ data: Data) throws -> GlobalPlayCountsResponse {
+        try read(data, key: "globalPlayCounts", fallback: GlobalPlayCountsResponse())
+    }
 }
 
 /// Lenient reads of JSON values found by JSONSerialization.

@@ -78,6 +78,8 @@ struct SongsPage: View {
     @Environment(LibraryState.self) private var state
     @Environment(LibraryActions.self) private var actions
     @Environment(Router.self) private var router
+    @Environment(Session.self) private var session
+    @Environment(GlobalPlaysStore.self) private var globalPlays
     @Environment(\.octoReduceMotion) private var calm
     @State private var sorted: Sorted<LibraryTrack>?
     /// The songs as the filters leave them, in the chosen order; nil until first worked out.
@@ -175,6 +177,10 @@ struct SongsPage: View {
             await applyFilters()
         }
         .task(id: query) { await applyFilters() }
+        .task(id: "\(session.globalPlays)|\(shown?.items.prefix(50).map(\.id).joined(separator: ",") ?? "")") {
+            guard let items = shown?.items, !items.isEmpty else { return }
+            await globalPlays.hydrate(tracks: items, scope: .list, limit: 50)
+        }
     }
 
     /// Sort, then Search, which move into More in that order when the line runs out of room.
@@ -360,6 +366,8 @@ struct GenrePage: View {
     @Environment(Library.self) private var library
     @Environment(LibraryState.self) private var state
     @Environment(LibraryActions.self) private var actions
+    @Environment(Session.self) private var session
+    @Environment(GlobalPlaysStore.self) private var globalPlays
     @State private var albums: [LibraryAlbum] = []
     @State private var songs: [LibraryTrack] = []
     /// The order the songs shown are in.
@@ -403,6 +411,9 @@ struct GenrePage: View {
             let sorted = await library.sortedSongs(order, scope: .genre(name))
             songs = sorted.items
             songsOrder = sorted.order
+        }
+        .task(id: "\(name)|\(session.globalPlays)|\(songs.prefix(50).map(\.id).joined(separator: ","))") {
+            await globalPlays.hydrate(tracks: songs, scope: .list, limit: 50)
         }
     }
 

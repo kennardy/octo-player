@@ -59,6 +59,7 @@ import app.winters.octo.livelists.LiveList
 import app.winters.octo.livelists.liveListQueryFrom
 import app.winters.octo.query.LibraryQuery
 import app.winters.octo.query.QueryRule
+import app.winters.octo.sort.SongSort
 import app.winters.octo.sort.SortOrder
 import app.winters.octo.subsonic.Song
 import kotlinx.coroutines.Dispatchers
@@ -183,5 +184,5 @@ fun showNewListMenu(app: AppState, at: IntOffset) {
 // Opens the editor on a live list made from a page's filters: `page` is the
 // page's own rule (a genre, Favourites), `order` the page's order.
 fun saveAsLiveList(app: AppState, page: List<QueryRule>, filters: LibraryQuery, order: SortOrder?) {
-    app.navigator.go(Page.NewLiveList(liveListQueryFrom(page, filters, order)))
+    app.navigator.go(Page.NewLiveList(liveListQueryFrom(page, filters, order?.takeIf { it.by is SongSort })))
 }

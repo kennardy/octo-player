@@ -54,12 +54,14 @@ import app.winters.octo.desktop.createLiveList
 import app.winters.octo.desktop.createStarter
 import app.winters.octo.desktop.library.Cover
 import app.winters.octo.desktop.library.SongColumn
+import app.winters.octo.desktop.library.rememberSorted
 import app.winters.octo.desktop.livelists.liveListCovers
 import app.winters.octo.desktop.livelists.rememberLiveSongs
 import app.winters.octo.desktop.nav.Page
 import app.winters.octo.desktop.nav.Visit
 import app.winters.octo.desktop.ui.PageLoadingLine
 import app.winters.octo.desktop.ui.FilterPill
+import app.winters.octo.desktop.ui.HydrateGlobalPlays
 import app.winters.octo.desktop.ui.LiveListMenu
 import app.winters.octo.desktop.ui.LiveMark
 import app.winters.octo.desktop.ui.ChoiceButton
@@ -100,7 +102,7 @@ import app.winters.octo.sort.directionChoices
 import app.winters.octo.subsonic.Song
 
 private val LiveColumns = listOf(
-    SongColumn.Number, SongColumn.Title, SongColumn.Artist, SongColumn.Album, SongColumn.Added, SongColumn.Favourite, SongColumn.Length,
+    SongColumn.Number, SongColumn.Title, SongColumn.Artist, SongColumn.Album, SongColumn.GlobalPlays, SongColumn.Added, SongColumn.Favourite, SongColumn.Length,
 )
 
 // A live list: the songs its rules pick from the whole library, played,
@@ -166,13 +168,19 @@ private fun LiveListBody(
     val fields = rememberShownFields(app)
     WithLibrary(app) { index ->
         val query = if (editing || list == null) draft.value.query else list.query
-        val songs = rememberLiveSongs(index.songs, query, fields) ?: return@WithLibrary PageLoadingLine("Picking the songs")
+        val rawSongs = rememberLiveSongs(index.songs, query, fields) ?: return@WithLibrary PageLoadingLine("Picking the songs")
+        var order by remember(visit.id, query) { mutableStateOf<SortOrder?>(null) }
+        val songs = rememberSorted(app, rawSongs, order) ?: rawSongs
+        HydrateGlobalPlays(app, songs, scope = "list", limit = 50)
         SongTable(
             app,
             songs,
             LiveColumns,
             table,
             id = "livelist",
+            order = order,
+            onSort = { order = it },
+            onResetSort = { order = null },
             empty = {
                 if (editing) {
                     NothingHere("No songs match these rules yet", "Take a rule off, or pick Any of these so a song needs to match only one.")

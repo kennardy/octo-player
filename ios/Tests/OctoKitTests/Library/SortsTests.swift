@@ -21,9 +21,9 @@ import Testing
 
     @Test func songsOfferTheWholeSet() {
         #expect(SortList.songs.options.map(\.label) == [
-            "Title", "Artist", "Album", "Recently added", "Year", "Length", "Most played", "Recently played", "Rating", "Liked",
+            "Title", "Artist", "Album", "Recently added", "Year", "Length", "Most played", "Most popular", "Recently played", "Rating", "Liked",
         ])
-        #expect(SortList.liked.options.map(\.label) == ["Date liked", "Title", "Artist", "Album", "Recently added"])
+        #expect(SortList.liked.options.map(\.label) == ["Date liked", "Title", "Artist", "Album", "Recently added", "Most popular"])
         #expect(SortList.artistAlbums.options.map(\.label) == ["Year", "Title", "Most played"])
     }
 
@@ -92,7 +92,7 @@ import Testing
     }
 
     @Test func countsAndPlaysRunMostFirst() {
-        for option: SortOption in [.song(.mostPlayed), .album(.songCount), .artist(.albumCount), .playlist(.songCount)] {
+        for option: SortOption in [.song(.mostPlayed), .song(.mostPopular), .album(.songCount), .artist(.albumCount), .playlist(.songCount)] {
             #expect(labels(option) == ["Most", "Least"])
         }
     }

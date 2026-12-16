@@ -28,18 +28,32 @@ struct OnlineAlbumView: View {
     @Environment(Downloads.self) private var downloads
     @Environment(Accounts.self) private var accounts
     @Environment(Player.self) private var player
+    @Environment(Session.self) private var session
+    @Environment(GlobalPlaysStore.self) private var globalPlays
     @State private var page: LoadState<OnlineAlbumPage> = .loading
     /// Set once the album is asked for here, cleared if the server says no.
     @State private var asked = false
     @State private var highlight: String?
     @State private var arrivalWait: Task<Void, Never>?
+    @State private var sortByPopular = false
+
+    private var isPopularSorted: Bool { session.globalPlays && sortByPopular }
 
     var body: some View {
         LoadStateView(state: page, retry: { Task { await reload() } }) { found in
-            let songs = found.songs.map(\.asSong)
+            let baseSongs = found.songs.map(\.asSong)
+            let songs = isPopularSorted ? globalPlays.sortedByPopularity(baseSongs) : baseSongs
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     header(found.album, songs, lengthsMs: found.songs.map(\.durationMs))
+                    if session.globalPlays && baseSongs.count > 1 {
+                        HStack {
+                            Spacer()
+                            GlobalPlaysSortToggle(popularFirst: $sortByPopular)
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 4)
+                    }
                     let mixed = songs.contains(where: \.isExternal)
                     ForEach(Array(songs.enumerated()), id: \.element.id) { index, song in
                         // Only say who is singing when it is not the album's artist.
@@ -55,6 +69,11 @@ struct OnlineAlbumView: View {
         .inlineTitle(page.value?.album.title ?? name)
         .task { if page.value == nil { await reload() } }
         .task(id: page.value?.album.id) { await markHighlight() }
+        .task(id: "\(id)|\(session.globalPlays)|\(page.value?.songs.count ?? 0)") {
+            if let tracks = page.value?.songs {
+                await globalPlays.hydrate(tracks: tracks, scope: .album)
+            }
+        }
         .onChange(of: downloads.arrived) { _, _ in
             // A song from here that joins the library turns into a library song on the page,
             // once its check has landed. A later arrival starts the wait again.
@@ -232,6 +251,8 @@ struct ChartsView: View {
     @Environment(Discovery.self) private var discovery
     @Environment(Player.self) private var player
     @Environment(Router.self) private var router
+    @Environment(Session.self) private var session
+    @Environment(GlobalPlaysStore.self) private var globalPlays
     @State private var choices: [ChartChoice] = []
     @State private var selected = Charts.overall
     /// The chosen chart's songs, or nil while they are on their way.
@@ -275,7 +296,7 @@ struct ChartsView: View {
                             SongRow(song: ranked.track, list: all, position: index, offersAdd: true, addSpace: true, rank: ranked.rank,
                                     describe: { shown in
                                         [shown.byline.isEmpty ? nil : shown.byline, rowAlbum(shown).isEmpty ? nil : rowAlbum(shown),
-                                         ranked.plays.map(playsText)].compactMap { $0 }.joined(separator: " • ")
+                                         session.globalPlays ? nil : ranked.plays.map(playsText)].compactMap { $0 }.joined(separator: " • ")
                                     }) { play(list, index) }
                                 .id("chart:\(list.chart):\(ranked.track.id)")
                         }
@@ -313,6 +334,11 @@ struct ChartsView: View {
             let opening = chartChoicesOnOpen(countries: countriesOn, kept: kept != nil)
             if opening.ask, let answer = try? await discovery.chartChoices(fresh: opening.fresh) { showOwn(answer) }
             if choices.isEmpty, !(await discovery.offersCharts()) { none = true }
+        }
+        .task(id: "\(selected)|\(browsing ?? "")|\(session.globalPlays)|\(list?.songs.count ?? 0)") {
+            if let songs = list?.songs.map(\.track) {
+                await globalPlays.hydrate(songs: songs, scope: .list)
+            }
         }
     }
 

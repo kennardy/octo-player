@@ -252,9 +252,15 @@ struct SortButton: View {
 struct SortMenuItems: View {
     let list: SortList
     @Environment(LibraryState.self) private var library
+    @Environment(Session.self) private var session
+
+    private var shownOptions: [SortOption] {
+        session.globalPlays ? list.options : list.options.filter { $0 != .song(.mostPopular) }
+    }
 
     var body: some View {
         let order = library.order(list)
+        let options = shownOptions
         Picker("Direction", selection: Binding(get: { order.descending },
                                                set: { library.setOrder(list, ListOrder(order.by, descending: $0)) })) {
             ForEach(directionChoices(order.by), id: \.descending) { choice in
@@ -263,10 +269,10 @@ struct SortMenuItems: View {
         }
         .pickerStyle(.palette)
         Picker("Sort by", selection: Binding(get: { order.by.id }, set: { id in
-            guard let option = list.options.first(where: { $0.id == id }), option.id != order.by.id else { return }
+            guard let option = options.first(where: { $0.id == id }), option.id != order.by.id else { return }
             library.setOrder(list, order.picking(option))
         })) {
-            ForEach(list.options, id: \.id) { option in Text(option.label).tag(option.id) }
+            ForEach(options, id: \.id) { option in Text(option.label).tag(option.id) }
         }
         .pickerStyle(.inline)
     }
@@ -310,6 +316,40 @@ struct SortBar: View {
             SortButton(list: list)
         }
         .padding(.horizontal, 20)
+    }
+}
+
+/// Lightweight sort picker ("Default" / "Most popular") for focused pages (Artist, Album, Playlist,
+/// Search) when `octoGlobalPlays` is active on the server.
+struct GlobalPlaysSortToggle: View {
+    @Binding var popularFirst: Bool
+
+    var body: some View {
+        Menu {
+            Picker("Sort", selection: $popularFirst) {
+                Text("Default").tag(false)
+                Text("Most popular").tag(true)
+            }
+            .pickerStyle(.inline)
+        } label: {
+            HStack(spacing: 6) {
+                IconView(.sort, size: 15, color: OctoInkColor.primary)
+                Text(popularFirst ? "Most popular" : "Default")
+                    .font(LibraryLook.labelMedium)
+                    .foregroundStyle(OctoColor.textPrimary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 32)
+            .octoGlass(Capsule(), interactive: true, lifted: popularFirst)
+            .frame(minHeight: 44)
+            .contentShape(Capsule())
+        }
+        .menuOrder(.fixed)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Sort: \(popularFirst ? "Most popular" : "Default")")
+        .accessibilityHint("Switch between default order and most popular")
+        .accessibilityAddTraits(.isButton)
     }
 }
 

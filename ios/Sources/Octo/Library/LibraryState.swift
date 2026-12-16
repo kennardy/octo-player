@@ -81,7 +81,11 @@ final class LibraryState {
 
     // MARK: Orders
 
-    func order(_ list: SortList) -> ListOrder { orders[list] ?? list.defaultOrder }
+    func order(_ list: SortList) -> ListOrder {
+        let current = orders[list] ?? list.defaultOrder
+        if !session.globalPlays && current.by == .song(.mostPopular) { return list.defaultOrder }
+        return current
+    }
 
     func setOrder(_ list: SortList, _ order: ListOrder) {
         orders[list] = order
@@ -146,7 +150,7 @@ final class LibraryState {
             discNo: song.discNumber.flatMap { $0 > 0 ? $0 : nil }, year: song.year,
             durationMs: Int64(song.duration) * 1_000, addedAt: 0,
             mimeType: mimeTypeOf(contentType: song.contentType, suffix: song.suffix), artwork: art, onPhone: onPhone,
-            rating: 0, explicit: song.explicitStatus.map { $0 == "explicit" })
+            rating: 0, explicit: song.explicitStatus.map { $0 == "explicit" }, globalPlayCount: song.globalPlayCount)
     }
 
     /// The library's own row for a song, when it has one.

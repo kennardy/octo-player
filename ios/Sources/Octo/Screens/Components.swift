@@ -123,6 +123,8 @@ struct TrackRow: View {
     @Environment(LibraryActions.self) private var actions
     @Environment(Downloads.self) private var downloads
     @Environment(Accounts.self) private var accounts
+    @Environment(Session.self) private var session
+    @Environment(GlobalPlaysStore.self) private var globalPlays
     @Environment(\.songSelection) private var selection
     @Environment(\.octoPalette) private var palette
     @Environment(\.dynamicTypeSize) private var textSize
@@ -263,8 +265,14 @@ struct TrackRow: View {
     }
 
     private var sourceAndLength: some View {
-        SourceAndLength(track: track, lengthMs: shownLengthMs(track.durationMs, learnedMs: player.learnedLengths[track.id].map(Int64.init)),
-                        marked: !ownership)
+        SourceAndLength(
+            track: track,
+            lengthMs: shownLengthMs(track.durationMs, learnedMs: player.learnedLengths[track.id].map(Int64.init)),
+            marked: !ownership,
+            showGlobalPlays: session.globalPlays,
+            globalPlayCount: session.globalPlays ? globalPlays.count(for: track) : nil,
+            stacked: stacksTail
+        )
     }
 
     /// At the accessibility text sizes the length and the button sit on a second line under the
@@ -333,20 +341,51 @@ struct TrackRow: View {
 }
 
 /// How every song row ends: a cloud for a song that streams from the server, or the mark of a
-/// downloaded one, then the length in a column at least as wide as "00:00", so lengths line up.
+/// downloaded one, an optional global plays column (`octoGlobalPlays`), then the length in a
+/// column at least as wide as "00:00", so columns line up.
 private struct SourceAndLength: View {
     let track: LibraryTrack
     let lengthMs: Int64
     /// False where the row already says where its song is, after the number.
     var marked = true
+    var showGlobalPlays = false
+    var globalPlayCount: Int64?
+    var stacked = false
     @Environment(LibraryActions.self) private var actions
 
     var body: some View {
-        HStack(spacing: 6) {
+        let plays = showGlobalPlays ? formatGlobalPlayCount(globalPlayCount) : ""
+        let lengthText = rowLength(lengthMs) ?? ""
+        HStack(spacing: showGlobalPlays && !stacked ? 8 : 6) {
             if marked { sourceMark }
+            if showGlobalPlays {
+                if stacked {
+                    if !plays.isEmpty {
+                        Text(plays)
+                            .font(.octoCaption.monospacedDigit())
+                            .foregroundStyle(OctoColor.textMuted)
+                            .lineLimit(1)
+                            .accessibilityLabel("\(plays) plays")
+                        if !lengthText.isEmpty {
+                            Text("·")
+                                .font(.octoCaption)
+                                .foregroundStyle(OctoColor.textMuted)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                } else {
+                    Text(plays)
+                        .font(.octoCaption.monospacedDigit())
+                        .foregroundStyle(OctoColor.textMuted)
+                        .lineLimit(1)
+                        .frame(minWidth: 42, alignment: .trailing)
+                        .accessibilityLabel(plays.isEmpty ? "" : "\(plays) plays")
+                        .accessibilityHidden(plays.isEmpty)
+                }
+            }
             ZStack(alignment: .trailing) {
                 Text(lengthSlotSample).hidden()
-                Text(rowLength(lengthMs) ?? "")
+                Text(lengthText)
             }
             .font(.octoCaption.monospacedDigit())
             .foregroundStyle(OctoColor.textMuted)
@@ -403,6 +442,8 @@ struct SongRow: View {
     @Environment(Downloads.self) private var downloads
     @Environment(Accounts.self) private var accounts
     @Environment(LibraryActions.self) private var actions
+    @Environment(Session.self) private var session
+    @Environment(GlobalPlaysStore.self) private var globalPlays
     @Environment(\.songSelection) private var selection
     @Environment(\.octoPalette) private var palette
     @Environment(\.dynamicTypeSize) private var textSize
@@ -507,7 +548,14 @@ struct SongRow: View {
         let listedMs = shown.isExternal ? knownLengthMs(shown) : Int64(max(shown.duration, 0)) * 1_000
         let learned = (player.learnedLengths[actions.state.libraryId(shown) ?? shown.id] ?? player.learnedLengths[shown.id])
             .map(Int64.init)
-        return SourceAndLength(track: actions.state.provisional(shown), lengthMs: shownLengthMs(listedMs, learnedMs: learned), marked: !ownership)
+        return SourceAndLength(
+            track: actions.state.provisional(shown),
+            lengthMs: shownLengthMs(listedMs, learnedMs: learned),
+            marked: !ownership,
+            showGlobalPlays: session.globalPlays,
+            globalPlayCount: session.globalPlays ? globalPlays.count(for: shown) : nil,
+            stacked: stacksTail
+        )
     }
 
     @ViewBuilder

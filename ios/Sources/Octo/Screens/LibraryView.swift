@@ -192,6 +192,13 @@ struct AlbumsView: View {
 
     private let columns = [GridItem(.adaptive(minimum: 150), spacing: 14)]
 
+    private var displayedSongs: [LibraryTrack]? {
+        guard let songs else { return nil }
+        let order = state.order(.liked)
+        guard order.by == .song(.mostPopular) else { return songs }
+        return sortedByGlobalPlays(songs, descending: order.descending) { globalPlays.count(for: $0) }
+    }
+
     var body: some View {
         let order = state.order(.albums)
         ScrollViewReader { proxy in
@@ -339,6 +346,8 @@ struct FavoritesView: View {
     @Environment(LibraryActions.self) private var actions
     @Environment(Router.self) private var router
     @Environment(OfflineDownloads.self) private var offline
+    @Environment(Session.self) private var session
+    @Environment(GlobalPlaysStore.self) private var globalPlays
     @State private var segment: FavoriteSegment?
     @State private var songs: [LibraryTrack]?
     @State private var albums: [LikedAlbum]?
@@ -348,6 +357,13 @@ struct FavoritesView: View {
     @State private var favoritesOrder: ListOrder?
 
     private let columns = [GridItem(.adaptive(minimum: 150), spacing: 14)]
+
+    private var displayedSongs: [LibraryTrack]? {
+        guard let songs else { return nil }
+        let order = state.order(.liked)
+        guard order.by == .song(.mostPopular) else { return songs }
+        return sortedByGlobalPlays(songs, descending: order.descending) { globalPlays.count(for: $0) }
+    }
 
     /// Liked songs sit in a list, for their swipes; albums and artists in a plain scroll.
     var body: some View {
@@ -359,7 +375,7 @@ struct FavoritesView: View {
                         songsSegment
                         Color.clear.frame(height: 20)
                     }
-                    .animation(.easeOut(duration: 0.25), value: songs?.map(\.id))
+                    .animation(.easeOut(duration: 0.25), value: displayedSongs?.map(\.id))
                     .topOnNewOrder(songsOrder) { proxy.scrollTo("liked-top", anchor: .top) }
                 } else {
                     ScrollView {
@@ -380,10 +396,14 @@ struct FavoritesView: View {
         .barClearance()
         .inlineTitle("Favorites")
         .backStopsPicking()
-        .selectableSongs(state.pickables(songs ?? []), tracks: songs ?? [])
+        .selectableSongs(state.pickables(displayedSongs ?? []), tracks: displayedSongs ?? [])
         .libraryRefreshable {}
         .task(id: "\(library.stamp(.library, .likes, .favorites))|\(state.data.likes.externalLiked.count)|\(state.order(.liked).by.id)|\(state.order(.liked).descending)|\(state.order(.favorites).by.id)|\(state.order(.favorites).descending)") {
             await read()
+        }
+        .task(id: "\(segment?.rawValue ?? "")|\(session.globalPlays)|\(songs?.prefix(50).map(\.id).joined(separator: ",") ?? "")") {
+            guard segment == .songs, let songs else { return }
+            await globalPlays.hydrate(tracks: songs, scope: .list, limit: 50)
         }
     }
 
@@ -398,11 +418,11 @@ struct FavoritesView: View {
                             chipsMenu: AnyView(segmentsMenu(selection))) {
                     GlassSegments(options: FavoriteSegment.allCases.map { ($0, $0.rawValue) }, selection: selection)
                 } actions: {
-                    if segment == .songs, let songs, !songs.isEmpty {
+                    if segment == .songs, let list = displayedSongs, !list.isEmpty {
                         RoundPlayShuffle {
-                            actions.play(songs, source: "Favorites")
+                            actions.play(list, source: "Favorites")
                         } shuffle: {
-                            actions.play(songs, shuffled: true, source: "Favorites")
+                            actions.play(list, shuffled: true, source: "Favorites")
                         }
                     }
                 }
@@ -453,7 +473,11 @@ struct FavoritesView: View {
         }
         let localIds = Set(localSongs.map(\.id))
         let extSongs = state.data.likes.externalSongs.filter { !localIds.contains($0.id) }
-        songs = extSongs + localSongs
+        if order.by == .song(.mostPopular) {
+            songs = sortedByGlobalPlays(extSongs + localSongs, descending: order.descending) { globalPlays.count(for: $0) }
+        } else {
+            songs = extSongs + localSongs
+        }
         songsOrder = order
         let favorites = state.order(.favorites)
         albums = sortFavorites(await library.likedAlbums(), order: favorites, likedAt: \.likedAt, name: { $0.album.sortKey }, id: { $0.album.id })
@@ -472,16 +496,16 @@ struct FavoritesView: View {
     /// left unlikes a song, with an Undo.
     @ViewBuilder
     private var songsSegment: some View {
-        if let songs {
-            if songs.isEmpty {
+        if let list = displayedSongs {
+            if list.isEmpty {
                 CopyAwareNote(likes: true) {
                     MutedNote("No liked songs yet. Tap the heart in the player to add the song that is playing, or long press any song and choose Add to Liked songs.")
                 }
             } else {
                 FirstRowMark().id("liked-top")
-                ForEach(Array(songs.enumerated()), id: \.element.id) { position, track in
+                ForEach(Array(list.enumerated()), id: \.element.id) { position, track in
                     TrackRow(track: track, swipe: .remove { unlike(track) }) {
-                        actions.play(songs, from: position, source: "Favorites")
+                        actions.play(list, from: position, source: "Favorites")
                     }
                 }
             }

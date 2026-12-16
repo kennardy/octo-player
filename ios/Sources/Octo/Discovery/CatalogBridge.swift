@@ -45,6 +45,7 @@ extension LibraryTrack {
         song.discNumber = discNo
         song.genre = genre.isEmpty ? nil : genre
         if let explicit { song.explicitStatus = explicit ? "explicit" : "clean" }
+        song.globalPlayCount = globalPlayCount
         return song
     }
 }

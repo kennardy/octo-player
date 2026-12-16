@@ -190,6 +190,68 @@ extension CatalogStore {
         changed(.library)
     }
 
+    /// Persists hydrated YouTube Music global play counts into `track`, `source_track`, and
+    /// `online_song` so SQL sorting and subsequent merges see them immediately.
+    /// Keys may be library track ids, `find:<serverId>` ids, or bare server native ids (resolved
+    /// via `sourceId` when given). Returns the number of rows modified.
+    @discardableResult
+    public func updateGlobalPlayCounts(_ counts: [String: Int64], sourceId: String? = nil) throws -> Int {
+        let valid = counts.filter { !$0.key.isEmpty && $0.value > 0 }
+        guard !valid.isEmpty else { return 0 }
+        var libraryChanges = 0
+        var sourceChanges = 0
+        var findChanges = 0
+        try db.transaction {
+            for (rawId, plays) in valid {
+                if isFind(rawId) {
+                    try db.run(
+                        "UPDATE online_song SET globalPlayCount = ? WHERE id = ? AND COALESCE(globalPlayCount, 0) != ?",
+                        [plays, rawId, plays]
+                    )
+                    findChanges += db.changes
+                } else {
+                    try db.run(
+                        "UPDATE track SET globalPlayCount = ? WHERE id = ? AND COALESCE(globalPlayCount, 0) != ?",
+                        [plays, rawId, plays]
+                    )
+                    libraryChanges += db.changes
+                    try db.run(
+                        "UPDATE source_track SET globalPlayCount = ? WHERE (mergedId = ? OR id = ?) AND COALESCE(globalPlayCount, 0) != ?",
+                        [plays, rawId, rawId, plays]
+                    )
+                    sourceChanges += db.changes
+                    if let sourceId {
+                        try db.run("""
+                            UPDATE track SET globalPlayCount = ?
+                            WHERE id IN (
+                                SELECT CASE WHEN mergedId = '' THEN id ELSE mergedId END
+                                FROM source_track WHERE sourceId = ? AND nativeId = ?
+                            ) AND COALESCE(globalPlayCount, 0) != ?
+                            """, [plays, sourceId, rawId, plays])
+                        libraryChanges += db.changes
+                        try db.run(
+                            "UPDATE source_track SET globalPlayCount = ? WHERE sourceId = ? AND nativeId = ? AND COALESCE(globalPlayCount, 0) != ?",
+                            [plays, sourceId, rawId, plays]
+                        )
+                        sourceChanges += db.changes
+                    }
+                    let fid = findId(rawId)
+                    try db.run(
+                        "UPDATE online_song SET globalPlayCount = ? WHERE id = ? AND COALESCE(globalPlayCount, 0) != ?",
+                        [plays, fid, plays]
+                    )
+                    findChanges += db.changes
+                }
+            }
+        }
+        var change: CatalogChange = []
+        if libraryChanges > 0 { change.insert(.library) }
+        if sourceChanges > 0 { change.insert(.sources) }
+        if findChanges > 0 { change.insert(.finds) }
+        if !change.isEmpty { changed(change) }
+        return libraryChanges + sourceChanges + findChanges
+    }
+
     // MARK: Tags read from phone files
 
     public func fileTags() throws -> [FileTagsRow] {

@@ -337,6 +337,31 @@ class LibraryStore(
         if (next !== now.index) _state.compareAndSet(now, LibraryState.Ready(next))
     }
 
+    // Applies hydrated global play counts to matching songs in memory so
+    // library views and sorting see the new counts right away.
+    fun updateGlobalPlays(counts: Map<String, Long>) {
+        val positive = counts.filterValues { it > 0L }
+        if (positive.isEmpty()) return
+        scope.launch(Dispatchers.Default) {
+            takeInLock.withLock {
+                val now = _state.value as? LibraryState.Ready ?: return@withLock
+                var changed = false
+                val updatedSongs = now.index.songs.map { song ->
+                    val count = positive[song.id]
+                    if (count != null && song.globalPlayCount != count) {
+                        changed = true
+                        song.copy(globalPlayCount = count)
+                    } else {
+                        song
+                    }
+                }
+                if (!changed) return@withLock
+                val next = LibraryIndex(updatedSongs, now.index.albums, now.index.artists)
+                _state.compareAndSet(now, LibraryState.Ready(next))
+            }
+        }
+    }
+
     // Albums read with their songs; one the server cannot give is skipped.
     private suspend fun readAlbums(client: SubsonicClient, ids: List<String>): List<AlbumWithSongs> = coroutineScope {
         ids.distinct().map { id ->

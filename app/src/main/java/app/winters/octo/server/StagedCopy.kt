@@ -148,11 +148,24 @@ private const val HEX = "0123456789abcdef"
 // stage, and the merge swaps the stage in together with the library. A
 // copy that fails or is stopped leaves the library as it was.
 @Singleton
-class StagedCopy @Inject constructor(
+class StagedCopy private constructor(
     private val db: CatalogDatabase,
     private val merge: CatalogMerge,
     private val freeSpace: FreeSpace,
+    private val onGlobalPlays: ((List<Song>) -> Unit)?,
 ) {
+    @Inject constructor(
+        db: CatalogDatabase,
+        merge: CatalogMerge,
+        freeSpace: FreeSpace,
+        globalPlays: app.winters.octo.discovery.GlobalPlaysStore,
+    ) : this(db, merge, freeSpace, globalPlays::recordSongs)
+
+    internal constructor(
+        db: CatalogDatabase,
+        merge: CatalogMerge,
+        freeSpace: FreeSpace,
+    ) : this(db, merge, freeSpace, null)
     private val dao get() = db.copyDao()
 
     // Runs at each point of a copy; tests pause here.
@@ -294,6 +307,7 @@ class StagedCopy @Inject constructor(
                 }
 
                 override suspend fun songs(page: List<Song>) {
+                    onGlobalPlays?.invoke(page)
                     val ids = dao.insertSyncSongs(page.map { SyncSongEntity(songId = it.id, albumKey = serverAlbumKey(it), json = LibraryJson.encodeSong(it)) })
                     val went = inserted.addAndGet(ids.count { it != -1L }.toLong())
                     songs += page.size

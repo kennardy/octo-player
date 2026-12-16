@@ -32,6 +32,7 @@ import app.winters.octo.desktop.library.lengthText
 import app.winters.octo.desktop.search.SearchTops
 import app.winters.octo.desktop.system.shownAlbum
 import app.winters.octo.desktop.ui.DOUBLE_CLICK_MS
+import app.winters.octo.desktop.ui.HydrateGlobalPlays
 import app.winters.octo.desktop.ui.LibraryMark
 import app.winters.octo.desktop.ui.LocalPointer
 import app.winters.octo.desktop.ui.SectionTitle
@@ -41,6 +42,7 @@ import app.winters.octo.desktop.ui.onRightClick
 import app.winters.octo.desktop.ui.rememberLibraryCopies
 import app.winters.octo.discovery.SEARCH_TOP_SHOWN
 import app.winters.octo.discovery.TOP_CHART_SHOWN
+import app.winters.octo.discovery.formatGlobalPlays
 import app.winters.octo.discovery.listedLengthMs
 import app.winters.octo.discovery.playsText
 import app.winters.octo.discovery.rankedBy
@@ -101,6 +103,7 @@ private fun LazyListScope.rankedSongs(
     if (entries.isEmpty()) return
     val songs = entries.map { it.song!! }
     item(key = "$key-title") {
+        HydrateGlobalPlays(app, songs, scope = if (key == "top") "artist" else "list", limit = 100)
         Column {
             SectionTitle(
                 title,
@@ -145,16 +148,32 @@ internal fun RankedSong(app: AppState, ranked: List<Song>, index: Int, entry: To
     ) {
         Txt("${entry.rank.takeIf { it > 0 } ?: (index + 1)}", OctoType.caption, OctoColors.TextMuted, Modifier.width(24.dp), align = TextAlign.End)
         Cover(song.coverArt, Modifier.size(38.dp), shape = RoundedCornerShape(6.dp), online = outside, placeholder = OctoIcons.Songs)
+        val showGlobalPlays = app.globalPlays
         Column(Modifier.weight(1f)) {
             MarkedTitle(song, OctoType.bodySmall) { Txt(song.title, OctoType.bodySmall, modifier = it) }
             val about = listOfNotNull(
                 (song.displayArtist ?: song.artist).takeIf { withArtist && !it.isNullOrBlank() },
                 shownAlbum(song).ifBlank { null },
-                entry.plays?.let(::playsText),
+                entry.plays?.takeIf { !showGlobalPlays }?.let(::playsText),
             )
             if (about.isNotEmpty()) Txt(about.joinToString(" · "), OctoType.caption, OctoColors.TextMuted)
         }
-        Txt(lengthText(app.realSeconds(song) ?: (listedLengthMs(song) / 1000).toInt()), OctoType.caption, OctoColors.TextMuted, Modifier.width(52.dp))
+        if (showGlobalPlays) {
+            Txt(
+                formatGlobalPlays(app.globalPlayCountOf(song)),
+                OctoType.caption.copy(fontFeatureSettings = "tnum"),
+                OctoColors.TextMuted,
+                Modifier.width(56.dp),
+                align = TextAlign.End,
+            )
+        }
+        Txt(
+            lengthText(app.realSeconds(song) ?: (listedLengthMs(song) / 1000).toInt()),
+            OctoType.caption.copy(fontFeatureSettings = "tnum"),
+            OctoColors.TextMuted,
+            Modifier.width(52.dp),
+            align = if (showGlobalPlays) TextAlign.End else TextAlign.Start,
+        )
         LibraryMark(app, song, outside)
     }
 }

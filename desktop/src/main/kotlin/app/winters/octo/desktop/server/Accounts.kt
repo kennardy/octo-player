@@ -41,6 +41,7 @@ import app.winters.octo.subsonic.Credentials
 import app.winters.octo.subsonic.Extension
 import app.winters.octo.subsonic.OCTO_ACQUISITIONS
 import app.winters.octo.subsonic.OCTO_FAMILY
+import app.winters.octo.subsonic.OCTO_GLOBAL_PLAYS
 import app.winters.octo.subsonic.OCTO_INSTANT_HEARTS
 import app.winters.octo.subsonic.OCTO_PLAYLIST_DOWNLOADS
 import app.winters.octo.subsonic.ServerInfo
@@ -128,6 +129,9 @@ class Connection(
 
     // Whether the server automatically downloads outside songs added to playlists.
     val playlistDownloads: Boolean get() = supports(OCTO_PLAYLIST_DOWNLOADS)
+
+    // Whether the server provides YouTube Music global play counts on songs.
+    val globalPlays: Boolean get() = supports(OCTO_GLOBAL_PLAYS)
 
     // Whether a sign-in page sits in front of the server, by the headers
     // kept for it: any name a sign-in page reads, whatever its case, as on

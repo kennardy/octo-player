@@ -46,6 +46,7 @@ import app.winters.octo.desktop.nav.Page
 import app.winters.octo.desktop.nav.Visit
 import app.winters.octo.desktop.ui.PageLoadingLine
 import app.winters.octo.desktop.ui.FilterBar
+import app.winters.octo.desktop.ui.HydrateGlobalPlays
 import app.winters.octo.desktop.ui.LocalBottomRoom
 import app.winters.octo.desktop.ui.MediaCard
 import app.winters.octo.desktop.ui.NoMatches
@@ -64,6 +65,7 @@ import app.winters.octo.desktop.ui.windowRect
 import app.winters.octo.query.FilterPresets
 import app.winters.octo.query.LibraryQuery
 import app.winters.octo.sort.AlbumSort
+import app.winters.octo.sort.GlobalPlaysSort
 import app.winters.octo.sort.SongSort
 import app.winters.octo.sort.SortList
 import app.winters.octo.sort.SortOrder
@@ -80,14 +82,15 @@ fun SongsPage(app: AppState, visit: Visit) {
     val filter: (LibraryQuery) -> Unit = { app.navigator.keepFilter(visit, it) }
     val fields = rememberShownFields(app)
     WithLibrary(app) { index ->
-        val order = app.songOrder
-        val sorted = rememberSorted(index.songs, order)
+        val order = app.songOrder.takeUnless { it.by == GlobalPlaysSort && !app.globalPlays } ?: SortList.Songs.default
+        val sorted = rememberSorted(app, index.songs, order)
         val songs = rememberFiltered(sorted, query, fields)?.songs ?: return@WithLibrary PageLoadingLine()
+        HydrateGlobalPlays(app, songs, scope = "list", limit = 50)
         val facts = remember(index) { libraryLine(index) }
         SongTable(
             app,
             songs,
-            listOf(SongColumn.Number, SongColumn.Title, SongColumn.Artist, SongColumn.Album, SongColumn.Added, SongColumn.Favourite, SongColumn.Length),
+            listOf(SongColumn.Number, SongColumn.Title, SongColumn.Artist, SongColumn.Album, SongColumn.GlobalPlays, SongColumn.Added, SongColumn.Favourite, SongColumn.Length),
             list,
             id = "songs",
             order = order,
@@ -208,14 +211,20 @@ fun FavouritesPage(app: AppState, visit: Visit) {
     loaded.show(Modifier.padding(horizontal = 28.dp)) { starred ->
         when (kind) {
             FavouriteKind.Songs -> {
+                var order by remember(visit.id) { mutableStateOf<SortOrder?>(null) }
                 val all = starred.song.filter(app::isStarred)
-                val songs = rememberFiltered(all, query, fields)?.songs ?: return@show PageLoadingLine()
+                val sorted = rememberSorted(app, all, order)
+                val songs = rememberFiltered(sorted, query, fields)?.songs ?: return@show PageLoadingLine()
+                HydrateGlobalPlays(app, songs, scope = "list", limit = 50)
                 SongTable(
                     app,
                     songs,
-                    listOf(SongColumn.Number, SongColumn.Title, SongColumn.Artist, SongColumn.Album, SongColumn.Length),
+                    listOf(SongColumn.Number, SongColumn.Title, SongColumn.Artist, SongColumn.Album, SongColumn.GlobalPlays, SongColumn.Length),
                     list,
                     id = "favourites",
+                    order = order,
+                    onSort = { order = it },
+                    onResetSort = { order = null },
                     showMarks = !app.instantHearts,
                     empty = {
                         if (query.filters && all.isNotEmpty()) NoMatches { filter(query.cleared()) }

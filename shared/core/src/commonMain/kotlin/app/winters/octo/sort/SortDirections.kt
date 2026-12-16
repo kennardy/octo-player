@@ -60,6 +60,7 @@ fun sortScale(option: SortOption): SortScale = when (option) {
         FavouriteSort.DateAdded -> SortScale.Date
         FavouriteSort.Name -> SortScale.Name
     }
+    GlobalPlaysSort -> SortScale.Amount
 }
 
 // One of the two directions offered for an order, and its words.

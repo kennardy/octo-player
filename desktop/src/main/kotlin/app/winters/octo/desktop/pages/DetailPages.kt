@@ -35,6 +35,7 @@ import app.winters.octo.desktop.asPlaylist
 import app.winters.octo.desktop.library.SongColumn
 import app.winters.octo.desktop.library.filteredCount
 import app.winters.octo.desktop.library.rememberFiltered
+import app.winters.octo.desktop.library.sortSongIndices
 import app.winters.octo.desktop.loadPlaylist
 import app.winters.octo.desktop.nav.Page
 import app.winters.octo.desktop.nav.Visit
@@ -46,6 +47,7 @@ import app.winters.octo.desktop.reorderPlaylist
 import app.winters.octo.desktop.setPlaylistComment
 import app.winters.octo.desktop.ui.PageLoadingLine
 import app.winters.octo.desktop.ui.FilterBar
+import app.winters.octo.desktop.ui.HydrateGlobalPlays
 import app.winters.octo.desktop.ui.Load
 import app.winters.octo.desktop.ui.Loaded
 import app.winters.octo.desktop.ui.NoMatches
@@ -58,6 +60,8 @@ import app.winters.octo.desktop.ui.rememberListState
 import app.winters.octo.desktop.ui.rememberShownFields
 import app.winters.octo.desktop.ui.show
 import app.winters.octo.query.LibraryQuery
+import app.winters.octo.sort.GlobalPlaysSort
+import app.winters.octo.sort.SortOrder
 import app.winters.octo.subsonic.Album
 
 // A playlist: its songs in the playlist's own order, edited in place. The
@@ -93,10 +97,19 @@ fun PlaylistPage(app: AppState, visit: Visit, id: String) {
     val query = app.navigator.filterOf(visit)
     val filter: (LibraryQuery) -> Unit = { app.navigator.keepFilter(visit, it) }
     val fields = rememberShownFields(app)
+    var order by remember(id) { mutableStateOf<SortOrder?>(null) }
     Loaded(state) { round++ }.show(Modifier.padding(horizontal = PageSide)) { playlist ->
         val all = playlist.entry
+        HydrateGlobalPlays(app, all, scope = "list", limit = 100)
         val shown = rememberFiltered(all, query, fields) ?: return@show PageLoadingLine()
-        val songs = shown.songs
+        val revision = if (order?.by == GlobalPlaysSort) app.globalPlaysRevision else 0
+        val sortedIndices = remember(shown.songs, order, revision) {
+            order?.let { o -> sortSongIndices(shown.songs, o, app::globalPlayCountOf) }
+        }
+        val songs = remember(shown.songs, sortedIndices) {
+            sortedIndices?.map { shown.songs[it] } ?: shown.songs
+        }
+        fun placeOf(index: Int): Int = sortedIndices?.let { shown.placeOf(it[index]) } ?: shown.placeOf(index)
         val menuPlaylist = known ?: playlist.asPlaylist()
         val access = app.access(menuPlaylist)
         val hiddenCount = maxOf(playlist.octoHiddenPersonalCount, known?.octoHiddenPersonalCount ?: 0)
@@ -104,15 +117,18 @@ fun PlaylistPage(app: AppState, visit: Visit, id: String) {
         SongTable(
             app,
             songs,
-            listOf(SongColumn.Number, SongColumn.Title, SongColumn.Artist, SongColumn.Album, SongColumn.Favourite, SongColumn.Length),
+            listOf(SongColumn.Number, SongColumn.Title, SongColumn.Artist, SongColumn.Album, SongColumn.GlobalPlays, SongColumn.Favourite, SongColumn.Length),
             list,
             id = "playlist",
-            place = { picked -> SongPlace.Playlist(id, picked.map { shown.placeOf(it.position) }) },
-            // The number is the song's place in the playlist, filtered or not.
-            number = { index, _ -> "${shown.placeOf(index) + 1}" },
+            order = order,
+            onSort = { order = it },
+            onResetSort = { order = null },
+            place = { picked -> SongPlace.Playlist(id, picked.map { placeOf(it.position) }) },
+            // The number is the song's place in the playlist when unsorted, else row index.
+            number = { index, _ -> if (order == null) "${shown.placeOf(index) + 1}" else "${index + 1}" },
             // In a playlist the listener may reorder, its rows dragged onto
-            // another row move there, above or below it.
-            rowDrop = if (!access.reorder) {
+            // another row move there, above or below it. Disabled while sorted.
+            rowDrop = if (!access.reorder || order != null) {
                 null
             } else {
                 RowDrop("Move here", takes = { (it as? SongPlace.Playlist)?.id == id }) { _, from, row, below ->

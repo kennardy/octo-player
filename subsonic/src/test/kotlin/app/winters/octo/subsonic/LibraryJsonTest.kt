@@ -11,7 +11,7 @@ class LibraryJsonTest {
         displayArtist = "Kavinsky feat. Lovefoxxx", track = 3, discNumber = 2, year = 2013, duration = 258, coverArt = "mf-s1",
         suffix = "flac", contentType = "audio/flac", bitRate = 1032, samplingRate = 44_100, bitDepth = 24, size = 24_740_366,
         starred = "2026-09-23T08:00:00Z", displayAlbumArtist = "Kavinsky", genre = "Electro", created = "2026-09-20T15:51:15Z",
-        played = "2026-09-22T13:36:41Z", playCount = 4,
+        played = "2026-09-22T13:36:41Z", playCount = 4, globalPlayCount = 420_000_000L,
         replayGain = SongReplayGain(trackGain = -7.5f, albumGain = -8.25f, trackPeak = 0.98f, albumPeak = 0.99f, baseGain = 0.5f, fallbackGain = -6f),
         userRating = 4, genres = listOf("Electro", "Synthwave"), artists = listOf(ArtistRef("ar1", "Kavinsky"), ArtistRef("ar9", "Lovefoxxx")),
         albumArtists = listOf(ArtistRef("ar1", "Kavinsky")), sortName = "Nightcall", musicBrainzId = "0a1b2c3d-0000-4000-8000-000000000001",

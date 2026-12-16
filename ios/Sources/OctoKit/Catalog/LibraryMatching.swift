@@ -55,7 +55,8 @@ extension Song {
             mimeType: mimeTypeOf(contentType: contentType, suffix: suffix),
             bitrate: bitRate.flatMap { $0 > 0 ? $0 : nil },
             seenAt: now,
-            explicit: explicitOf(explicitStatus ?? "")
+            explicit: explicitOf(explicitStatus ?? ""),
+            globalPlayCount: globalPlayCount.flatMap { $0 > 0 ? $0 : nil }
         )
     }
 }
@@ -68,7 +69,7 @@ extension OnlineSong {
             id: id, sourceId: sourceId, nativeId: nativeId, title: title, searchKey: searchKey(title), sortKey: sortKey(title),
             artist: artist, artistId: "", album: album, albumId: "", trackNo: nil, discNo: nil, year: nil,
             durationMs: durationMs, addedAt: 0, mimeType: mimeType, sizeBytes: nil, artwork: onlineArtwork(sourceId, coverId),
-            uri: nil, onPhone: false, explicit: explicit
+            uri: nil, onPhone: false, explicit: explicit, globalPlayCount: globalPlayCount
         )
     }
 

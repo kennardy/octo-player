@@ -18,7 +18,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
@@ -106,14 +109,18 @@ import app.winters.octo.ui.common.BackButton
 import app.winters.octo.ui.common.CHECK_SETTLE_MS
 import app.winters.octo.ui.common.DetailTopGap
 import app.winters.octo.ui.common.FavouriteHeart
+import app.winters.octo.ui.common.HydrateGlobalPlays
 import app.winters.octo.ui.common.LocalAdoptedFinds
+import app.winters.octo.ui.common.LocalGlobalPlays
 import app.winters.octo.ui.common.LocalOwnedFinds
 import app.winters.octo.ui.common.Pickable
+import app.winters.octo.ui.common.QuietButton
 import app.winters.octo.ui.common.HeaderMore
 import app.winters.octo.ui.common.MoreItem
 import app.winters.octo.ui.common.PlayShuffle
 import app.winters.octo.ui.common.Refreshable
 import app.winters.octo.ui.common.SelectableSongs
+import app.winters.octo.ui.common.SongLead
 import app.winters.octo.ui.common.SongRow
 import app.winters.octo.ui.common.albumLibraryNote
 import app.winters.octo.ui.common.asLength
@@ -627,6 +634,16 @@ private fun HeldAlbumSongs(id: String, vm: AlbumViewModel, onOpen: (NavKey) -> U
     val pickable = remember(tracks) { tracks.map { Pickable(it.id, it) } }
     // Its songs' menus leave out the way back to this page.
     val menuContext = remember(id) { SongMenuContext(albumId = id) }
+    val globalPlays = LocalGlobalPlays.current
+    var sortByPlays by rememberSaveable(id) { mutableStateOf(false) }
+    HydrateGlobalPlays(tracks, scope = "album", artist = album?.artist, album = album?.title)
+    val displayedTracks = remember(tracks, sortByPlays, globalPlays.enabled, globalPlays.counts) {
+        if (sortByPlays && globalPlays.enabled) {
+            app.winters.octo.discovery.sortTracksByGlobalPlays(tracks, globalPlays.counts, descending = true)
+        } else {
+            tracks
+        }
+    }
 
     SelectableSongs(pickable) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = screenPadding(extraTop = DetailTopGap)) {
@@ -652,24 +669,48 @@ private fun HeldAlbumSongs(id: String, vm: AlbumViewModel, onOpen: (NavKey) -> U
                     )
                 }
             }
-            val discs = tracks.groupBy { it.discNo ?: 1 }
-            discs.forEach { (disc, onDisc) ->
-                if (discs.size > 1) {
-                    item(key = "disc:$disc") { DiscHeading(disc) }
+            if (globalPlays.enabled && tracks.size > 1) {
+                item(key = "album-plays-sort") {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Spacer(Modifier.weight(1f))
+                        QuietButton(if (sortByPlays) "Track order" else "Most popular") { sortByPlays = !sortByPlays }
+                    }
                 }
-                items(onDisc, key = { it.id }) { track ->
-                    // Only say who is singing when it is not the album's artist.
-                    // In an album mixing in songs found online, each row
-                    // says after its number whether the song is in the
-                    // library, as the desktop's album does.
+            }
+            if (sortByPlays && globalPlays.enabled) {
+                items(displayedTracks, key = { it.id }) { track ->
                     SongRow(
                         track,
-                        albumLead(track, numbered),
+                        SongLead.Number(displayedTracks.indexOf(track) + 1),
                         subtitle = { it.artist.takeIf { artist -> artist != album?.artist } },
                         menuContext = menuContext,
                         ownership = mixed,
                         highlight = track.id == highlight,
                     ) { vm.play(track) }
+                }
+            } else {
+                val discs = tracks.groupBy { it.discNo ?: 1 }
+                discs.forEach { (disc, onDisc) ->
+                    if (discs.size > 1) {
+                        item(key = "disc:$disc") { DiscHeading(disc) }
+                    }
+                    items(onDisc, key = { it.id }) { track ->
+                        // Only say who is singing when it is not the album's artist.
+                        // In an album mixing in songs found online, each row
+                        // says after its number whether the song is in the
+                        // library, as the desktop's album does.
+                        SongRow(
+                            track,
+                            albumLead(track, numbered),
+                            subtitle = { it.artist.takeIf { artist -> artist != album?.artist } },
+                            menuContext = menuContext,
+                            ownership = mixed,
+                            highlight = track.id == highlight,
+                        ) { vm.play(track) }
+                    }
                 }
             }
             album?.let { a ->

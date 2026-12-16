@@ -79,11 +79,13 @@ public struct Song: Codable, Sendable, Hashable, Identifiable {
     public var isExternal: Bool
     /// Octo: which of its radio sources suggested this song.
     public var octoSuggestedBy: String?
+    /// Octo (`octoGlobalPlays`): rounded global play count (YouTube Music), when known.
+    public var globalPlayCount: Int64?
 
     enum CodingKeys: String, CodingKey {
         case id, title, album, albumId, artist, artistId, displayArtist, track, discNumber, year, duration
         case coverArt, suffix, contentType, bitRate, samplingRate, bitDepth, size, starred, genre, replayGain, explicitStatus
-        case isExternal, octoSuggestedBy
+        case isExternal, octoSuggestedBy, globalPlayCount
     }
 
     public init(from decoder: Decoder) throws {
@@ -112,10 +114,12 @@ public struct Song: Codable, Sendable, Hashable, Identifiable {
         explicitStatus = c.string(.explicitStatus)
         isExternal = c.bool(.isExternal) ?? false
         octoSuggestedBy = c.string(.octoSuggestedBy)
+        globalPlayCount = c.int64(.globalPlayCount).flatMap { $0 > 0 ? $0 : nil }
     }
 
     public init(id: String, title: String, artist: String? = nil, album: String? = nil, albumId: String? = nil,
-                duration: Int = 0, coverArt: String? = nil, suffix: String? = nil, isExternal: Bool = false) {
+                duration: Int = 0, coverArt: String? = nil, suffix: String? = nil, isExternal: Bool = false,
+                globalPlayCount: Int64? = nil) {
         self.id = id
         self.title = title
         self.artist = artist
@@ -125,6 +129,7 @@ public struct Song: Codable, Sendable, Hashable, Identifiable {
         self.coverArt = coverArt
         self.suffix = suffix
         self.isExternal = isExternal
+        self.globalPlayCount = globalPlayCount
     }
 
     /// Who the song is by, as the server would show it.

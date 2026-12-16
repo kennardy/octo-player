@@ -13,8 +13,10 @@ struct SearchView: View {
     @Environment(Discovery.self) private var discovery
     @Environment(Library.self) private var library
     @Environment(Router.self) private var router
+    @Environment(GlobalPlaysStore.self) private var globalPlays
     @State private var model = SearchModel()
     @State private var listWidth: CGFloat = 390
+    @State private var sortByPopular = false
     private var libraryOnly: Bool { AppSettings.shared.player.libraryOnly(session.outsideMusic) }
     @AppStorage(SearchModel.hintAddedKey) private var hintAdded = false
     @AppStorage(SearchModel.hintShownKey) private var hintShown = 0
@@ -53,6 +55,9 @@ struct SearchView: View {
         .onChange(of: session.activeId) { _, _ in model.serverChanged() }
         .onChange(of: session.client == nil) { _, _ in model.serverChanged() }
         .onChange(of: library.stamp(.playlists)) { _, _ in model.playlistsChanged() }
+        .task(id: searchHydrationKey) {
+            await hydrateVisibleSongs()
+        }
         .onChange(of: router.searchText, initial: true) { _, asked in
             guard let asked else { return }
             router.searchText = nil
@@ -352,9 +357,10 @@ struct SearchView: View {
     /// Library songs, the first `limit` of them. Beside songs found online they keep the add
     /// button's space empty, so the lengths line up.
     private func songRows(_ found: LibraryResults, limit: Int = .max, addSpace: Bool) -> some View {
-        let shown = Array(found.songs.prefix(limit))
-        let songs = found.songs.map(\.asSong)
-        return ForEach(Array(shown.enumerated()), id: \.element.id) { position, track in
+        let base = Array(found.songs.prefix(limit))
+        let ordered = (session.globalPlays && sortByPopular && model.filter == .songs) ? globalPlays.sortedByPopularity(base) : base
+        let songs = ordered.map(\.asSong)
+        return ForEach(Array(ordered.enumerated()), id: \.element.id) { position, track in
             SongRow(song: songs[position], list: songs, position: position, offersAdd: addSpace, addSpace: addSpace,
                     tap: { model.playSong(track) })
         }
@@ -405,9 +411,18 @@ struct SearchView: View {
         case .playlists:
             playlistRows(found)
         default:
+            let onlineSongs = (finds?.songs ?? []).map(\.asSong)
+            if session.globalPlays && (found.songs.count + onlineSongs.count > 1) {
+                HStack {
+                    Spacer()
+                    GlobalPlaysSortToggle(popularFirst: $sortByPopular)
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 4)
+            }
             songRows(found, addSpace: online.wanted)
-            let songs = (finds?.songs ?? []).map(\.asSong)
-            outsideRows(online.look(count: songs.count), kind: "songs", songs: songs)
+            let shownOnline = (session.globalPlays && sortByPopular) ? globalPlays.sortedByPopularity(onlineSongs) : onlineSongs
+            outsideRows(online.look(count: shownOnline.count), kind: "songs", songs: shownOnline)
         }
     }
 
@@ -438,7 +453,7 @@ struct SearchView: View {
                     describe: { shownSong in
                         [withArtist && !(shownSong.artist ?? "").isEmpty ? shownSong.byline : nil,
                          rowAlbum(shownSong).isEmpty ? nil : rowAlbum(shownSong),
-                         ranked.plays.map(playsText)].compactMap { $0 }.joined(separator: " • ")
+                         session.globalPlays ? nil : ranked.plays.map(playsText)].compactMap { $0 }.joined(separator: " • ")
                     }) { model.playRanked(list, index) }
                 .id("\(key):\(ranked.track.id)")
         }
@@ -487,6 +502,31 @@ struct SearchView: View {
     /// The add hint line shows the first few visits, until a song has been added.
     private var showsHint: Bool {
         showsAddHint(AddHintState(shown: hintShown, added: hintAdded), countedThisVisit: model.hintCounted)
+    }
+
+    private var searchHydrationKey: String {
+        let libIds = (model.results?.songs ?? []).prefix(50).map(\.id).joined(separator: ",")
+        let onlineIds = (online.finds?.songs ?? []).prefix(50).map(\.id).joined(separator: ",")
+        let topIds = (top?.songs ?? []).map(\.track.id).joined(separator: ",")
+        let chartIds = (chart?.songs ?? []).map(\.track.id).joined(separator: ",")
+        return "\(session.globalPlays)|\(trimmed)|\(libIds)|\(onlineIds)|\(topIds)|\(chartIds)"
+    }
+
+    private func hydrateVisibleSongs() async {
+        guard session.globalPlays else { return }
+        if trimmed.isEmpty {
+            if let chartSongs = chart?.songs.map(\.track), !chartSongs.isEmpty {
+                await globalPlays.hydrate(songs: chartSongs, scope: .list)
+            }
+            return
+        }
+        let tracks = Array((model.results?.songs ?? []).prefix(50)) + Array((online.finds?.songs ?? []).prefix(50))
+        if !tracks.isEmpty {
+            await globalPlays.hydrate(tracks: tracks, scope: .list)
+        }
+        if let topSongs = top?.songs.map(\.track), !topSongs.isEmpty {
+            await globalPlays.hydrate(songs: topSongs, scope: .list)
+        }
     }
 }
 

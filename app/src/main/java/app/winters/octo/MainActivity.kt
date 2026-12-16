@@ -51,6 +51,7 @@ import app.winters.octo.server.QueueSync
 import app.winters.octo.system.SystemEntries
 import app.winters.octo.system.publishShortcuts
 import app.winters.octo.ui.common.ProvideAdoptedFinds
+import app.winters.octo.ui.common.ProvideGlobalPlays
 import app.winters.octo.ui.common.ProvideLearnedLengths
 import app.winters.octo.ui.common.ProvideOfflineMarks
 import app.winters.octo.ui.nav.MainShell
@@ -130,7 +131,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     UpgradeState.Clear -> {
-                        ProvideOfflineMarks { ProvideAdoptedFinds { ProvideLearnedLengths { MainShell(library, playback, feedback, openPlayer) } } }
+                        ProvideOfflineMarks { ProvideAdoptedFinds { ProvideLearnedLengths { ProvideGlobalPlays { MainShell(library, playback, feedback, openPlayer) } } } }
                     }
                     UpgradeState.Checking -> Unit
                 }

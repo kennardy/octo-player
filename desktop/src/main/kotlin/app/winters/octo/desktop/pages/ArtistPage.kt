@@ -50,6 +50,7 @@ import app.winters.octo.desktop.library.monogramOf
 import app.winters.octo.desktop.library.artistPlayAlbums
 import app.winters.octo.desktop.library.artistShelves
 import app.winters.octo.desktop.library.librarySongsOfArtist
+import app.winters.octo.desktop.library.rememberSorted
 import app.winters.octo.desktop.library.shelfAlbumsOf
 import app.winters.octo.desktop.library.sortAlbums
 import app.winters.octo.desktop.nav.Page
@@ -59,6 +60,7 @@ import app.winters.octo.desktop.server.userMessage
 import app.winters.octo.desktop.startArtistRadio
 import app.winters.octo.radio.discoveryQuickStartPercent
 import app.winters.octo.desktop.ui.ArtistMenu
+import app.winters.octo.desktop.ui.HydrateGlobalPlays
 import app.winters.octo.desktop.ui.Load
 import app.winters.octo.desktop.ui.LoadingLine
 import app.winters.octo.desktop.ui.PageSide
@@ -70,6 +72,7 @@ import app.winters.octo.desktop.ui.rowHeightFor
 import app.winters.octo.desktop.ui.show
 import app.winters.octo.discovery.cleanBiography
 import app.winters.octo.sort.SortList
+import app.winters.octo.sort.SortOrder
 import app.winters.octo.subsonic.Album
 import app.winters.octo.subsonic.Artist
 import app.winters.octo.subsonic.Song
@@ -188,14 +191,24 @@ private fun ArtistBody(app: AppState, id: String, fallbackName: String, artist: 
         }
     }
     var topAll by remember(id) { mutableStateOf(false) }
+    var topOrder by remember(id) { mutableStateOf<SortOrder?>(null) }
+    var allOrder by remember(id) { mutableStateOf<SortOrder?>(null) }
     var similarAll by remember(id) { mutableStateOf(false) }
     val spots = remember(id) { HashMap<String, Int>() }
     val still = LocalReduceMotion.current
     fun jump(key: String) {
         spots[key]?.let { at -> scope.launch { if (still) list.scrollToItem(at) else list.animateScrollToItem(at) } }
     }
-    val songs = (all as? Load.Ready)?.data.orEmpty()
+    val rawSongs = (all as? Load.Ready)?.data.orEmpty()
+    val songs = rememberSorted(app, rawSongs, allOrder) ?: rawSongs
+    val sortedTop = rememberSorted(app, top, topOrder) ?: top
+    HydrateGlobalPlays(app, top, scope = "artist")
+    HydrateGlobalPlays(app, rawSongs, scope = "artist")
     val songCount = playAlbums.sumOf { it.songCount }
+    val allColumns = remember(app.globalPlays) {
+        if (app.globalPlays) listOf(SongColumn.Number, SongColumn.Title, SongColumn.Album, SongColumn.Year, SongColumn.GlobalPlays, SongColumn.Favourite, SongColumn.Length)
+        else listOf(SongColumn.Number, SongColumn.Title, SongColumn.Album, SongColumn.Year, SongColumn.Plays, SongColumn.Favourite, SongColumn.Length)
+    }
     BoxWithConstraints {
         val columns = cardColumns(maxWidth)
         val artistColumns = cardColumns(maxWidth, PageSize.ArtistCard)
@@ -204,9 +217,12 @@ private fun ArtistBody(app: AppState, id: String, fallbackName: String, artist: 
         SongTable(
             app,
             songs,
-            listOf(SongColumn.Number, SongColumn.Title, SongColumn.Album, SongColumn.Year, SongColumn.Plays, SongColumn.Favourite, SongColumn.Length),
+            allColumns,
             list,
             id = "artist-all",
+            order = allOrder,
+            onSort = { allOrder = it },
+            onResetSort = { allOrder = null },
             empty = {
                 if (playAlbums.isNotEmpty()) when (val state = all) {
                     is Load.Failed -> NextStep("Couldn't read their songs", state.message, "Try again" to { all = null; readAll() })
@@ -271,7 +287,15 @@ private fun ArtistBody(app: AppState, id: String, fallbackName: String, artist: 
                         },
                     ) { topAll = !topAll }
                 }
-                page.item("top") { TopSongs(app, if (topAll) top else top.take(TOP_SHOWN)) }
+                page.item("top") {
+                    TopSongs(
+                        app,
+                        if (topAll) sortedTop else sortedTop.take(TOP_SHOWN),
+                        order = topOrder,
+                        onSort = { topOrder = it },
+                        onResetSort = { topOrder = null },
+                    )
+                }
             }
             if (groups.isEmpty()) {
                 page.item("no-albums") {
@@ -322,16 +346,29 @@ internal fun artistFacts(albums: List<Album>, libraryOnly: Boolean, known: Boole
 // Their most played songs as a small table of their own, as tall as its
 // rows, so the page scrolls past it.
 @Composable
-private fun TopSongs(app: AppState, songs: List<Song>) {
+private fun TopSongs(
+    app: AppState,
+    songs: List<Song>,
+    order: SortOrder?,
+    onSort: (SortOrder) -> Unit,
+    onResetSort: () -> Unit,
+) {
     val settings by app.settings.state.collectAsState()
     val height = ControlHeight.M + FrameSize.Hairline + rowHeightFor(settings.density) * songs.size
+    val topColumns = remember(app.globalPlays) {
+        if (app.globalPlays) listOf(SongColumn.Number, SongColumn.Title, SongColumn.Album, SongColumn.GlobalPlays, SongColumn.Favourite, SongColumn.Length)
+        else listOf(SongColumn.Number, SongColumn.Title, SongColumn.Album, SongColumn.Plays, SongColumn.Favourite, SongColumn.Length)
+    }
     SongTable(
         app,
         songs,
-        listOf(SongColumn.Number, SongColumn.Title, SongColumn.Album, SongColumn.Plays, SongColumn.Favourite, SongColumn.Length),
+        topColumns,
         rememberLazyListState(),
         Modifier.height(height),
         id = "artist",
+        order = order,
+        onSort = onSort,
+        onResetSort = onResetSort,
         padding = androidx.compose.foundation.layout.PaddingValues(),
     )
 }

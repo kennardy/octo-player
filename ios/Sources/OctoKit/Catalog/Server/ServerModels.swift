@@ -144,6 +144,8 @@ public struct ServerSong: Codable, Sendable, Hashable, Identifiable {
     public var octoSuggestedBy: String?
     /// Octo, in a family: a song in the signed-in member's own library.
     public var octoPersonal: Bool = false
+    /// Octo (`octoGlobalPlays`): rounded global play count (YouTube Music), when known.
+    public var globalPlayCount: Int64?
 
     public init(id: String, title: String = "", album: String? = nil, albumId: String? = nil, artist: String? = nil,
                 artistId: String? = nil, displayArtist: String? = nil, track: Int? = nil, discNumber: Int? = nil,
@@ -154,7 +156,8 @@ public struct ServerSong: Codable, Sendable, Hashable, Identifiable {
                 userRating: Int? = nil, genres: [String] = [], artists: [ArtistRef] = [], albumArtists: [ArtistRef] = [],
                 sortName: String? = nil, musicBrainzId: String? = nil, bpm: Int? = nil, comment: String? = nil,
                 displayComposer: String? = nil, explicitStatus: String? = nil, isrc: [String] = [], parent: String? = nil,
-                path: String? = nil, isExternal: Bool = false, octoSuggestedBy: String? = nil, octoPersonal: Bool = false) {
+                path: String? = nil, isExternal: Bool = false, octoSuggestedBy: String? = nil, octoPersonal: Bool = false,
+                globalPlayCount: Int64? = nil) {
         self.id = id
         self.title = title
         self.album = album
@@ -196,13 +199,14 @@ public struct ServerSong: Codable, Sendable, Hashable, Identifiable {
         self.isExternal = isExternal
         self.octoSuggestedBy = octoSuggestedBy
         self.octoPersonal = octoPersonal
+        self.globalPlayCount = globalPlayCount
     }
 
     enum CodingKeys: String, CodingKey {
         case id, title, album, albumId, artist, artistId, displayArtist, track, discNumber, year, duration, coverArt, suffix
         case contentType, bitRate, samplingRate, bitDepth, size, starred, displayAlbumArtist, genre, created, played
         case playCount, replayGain, userRating, genres, artists, albumArtists, sortName, musicBrainzId, bpm, comment
-        case displayComposer, explicitStatus, isrc, parent, path, isExternal, octoSuggestedBy, octoPersonal
+        case displayComposer, explicitStatus, isrc, parent, path, isExternal, octoSuggestedBy, octoPersonal, globalPlayCount
     }
 
     public init(from decoder: Decoder) throws {
@@ -248,6 +252,7 @@ public struct ServerSong: Codable, Sendable, Hashable, Identifiable {
         isExternal = c.looseBool(.isExternal)
         octoSuggestedBy = c.string(.octoSuggestedBy)
         octoPersonal = c.looseBool(.octoPersonal)
+        globalPlayCount = c.long(.globalPlayCount).flatMap { $0 > 0 ? $0 : nil }
     }
 }
 
@@ -422,6 +427,7 @@ extension ServerSong {
         song.genre = genre
         song.explicitStatus = explicitStatus
         song.octoSuggestedBy = octoSuggestedBy
+        song.globalPlayCount = globalPlayCount
         return song
     }
 }

@@ -52,6 +52,13 @@ enum class SongSort(
     override val id: String get() = name
 }
 
+// Sorting songs by global play count (YouTube Music plays), most popular first.
+data object GlobalPlaysSort : SortOption {
+    override val id: String = "GlobalPlays"
+    override val label: String = "Plays"
+    override val startsDescending: Boolean = true
+}
+
 enum class AlbumSort(
     override val label: String,
     override val startsDescending: Boolean,

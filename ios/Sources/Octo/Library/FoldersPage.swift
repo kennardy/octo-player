@@ -8,6 +8,7 @@ struct FoldersPage: View {
     @Environment(LibraryActions.self) private var actions
     @Environment(Session.self) private var session
     @Environment(DeviceLibrary.self) private var device
+    @Environment(GlobalPlaysStore.self) private var globalPlays
     @Environment(\.dismiss) private var dismiss
     @State private var phone: Collapsed<LibraryTrack>?
     @State private var phoneRead = false
@@ -76,6 +77,9 @@ struct FoldersPage: View {
             await rereadServer()
         }
         .task(id: path) { await readCurrentServerLevel() }
+        .task(id: "\(session.globalPlays)|\(shownSongs.prefix(50).map(\.id).joined(separator: ","))") {
+            await globalPlays.hydrate(tracks: shownSongs, scope: .list, limit: 50)
+        }
         .onChange(of: session.activeId) { _, _ in
             trail = []
             serverLevels = [:]
@@ -291,11 +295,16 @@ struct FoldersPage: View {
     /// The songs shown at this level, in the chosen order.
     private var shownSongs: [LibraryTrack] {
         let order = state.order(.folderSongs)
+        let raw: [LibraryTrack]
         switch path.last {
-        case .phone, .phoneFolder: return sortFolderSongs(phone?.root.at(phoneNames)?.songs ?? [], order)
-        case .server, .serverFolder: return sortFolderSongs(serverLevels[serverKey]?.songs ?? [], order)
-        case nil: return []
+        case .phone, .phoneFolder: raw = phone?.root.at(phoneNames)?.songs ?? []
+        case .server, .serverFolder: raw = serverLevels[serverKey]?.songs ?? []
+        case nil: raw = []
         }
+        if order.by == .song(.mostPopular) {
+            return sortedByGlobalPlays(raw, descending: order.descending) { globalPlays.count(for: $0) }
+        }
+        return sortFolderSongs(raw, order)
     }
 
     @ViewBuilder

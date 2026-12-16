@@ -311,11 +311,12 @@ public struct OnlineSong: TableRow, Hashable, Identifiable {
     /// The library song it became once downloaded, or empty.
     public var adoptedId: String
     public var explicit: Bool?
+    public var globalPlayCount: Int64?
 
     public init(id: String, sourceId: String, nativeId: String, title: String, artist: String, album: String = "",
                 albumId: String? = nil, artistId: String? = nil, durationMs: Int64 = 0, coverId: String? = nil,
                 mimeType: String? = nil, bitrate: Int? = nil, seenAt: Int64, requestedAt: Int64 = 0, adoptedId: String = "",
-                explicit: Bool? = nil) {
+                explicit: Bool? = nil, globalPlayCount: Int64? = nil) {
         self.id = id
         self.sourceId = sourceId
         self.nativeId = nativeId
@@ -332,14 +333,16 @@ public struct OnlineSong: TableRow, Hashable, Identifiable {
         self.requestedAt = requestedAt
         self.adoptedId = adoptedId
         self.explicit = explicit
+        self.globalPlayCount = globalPlayCount
     }
 
     public static let table = "online_song"
     public static let columns = ["id", "sourceId", "nativeId", "title", "artist", "album", "albumId", "artistId", "durationMs",
-                                 "coverId", "mimeType", "bitrate", "seenAt", "requestedAt", "adoptedId", "explicit"]
+                                 "coverId", "mimeType", "bitrate", "seenAt", "requestedAt", "adoptedId", "explicit",
+                                 "globalPlayCount"]
     public var values: [any SQLBindable] {
         [id, sourceId, nativeId, title, artist, album, albumId, artistId, durationMs, coverId, mimeType, bitrate, seenAt,
-         requestedAt, adoptedId, explicit]
+         requestedAt, adoptedId, explicit, globalPlayCount]
     }
 
     public init(row: SQLRow) {
@@ -359,6 +362,7 @@ public struct OnlineSong: TableRow, Hashable, Identifiable {
         requestedAt = row.int64("requestedAt")
         adoptedId = row.string("adoptedId")
         explicit = row.optionalBool("explicit")
+        globalPlayCount = row.optionalInt64("globalPlayCount").flatMap { $0 > 0 ? $0 : nil }
     }
 }
 

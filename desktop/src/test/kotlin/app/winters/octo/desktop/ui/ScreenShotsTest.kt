@@ -108,12 +108,18 @@ class ScreenShotsTest {
                 listOf("Nude", "a8", "Radiohead", "r1", "Alternative|Electronic"),
             )
             val albumNames = mapOf("a1" to "OK Computer", "a2" to "Kid A", "a3" to "Dummy", "a4" to "Third", "a5" to "Mezzanine", "a6" to "Homogenic", "a7" to "Help!", "a8" to "In Rainbows")
+            val madeGlobalPlays = listOf(
+                48_200_000L, 238_000_000L, 653_000_000L, 195_000_000L, 112_000_000L,
+                84_000_000L, 312_000_000L, 8_100_000L, 492_000_000L, 215_000_000L,
+                62_000_000L, 29_400_000L, 18_500_000L, 151_000_000L,
+            )
             val songs = made.mapIndexed { index, (title, albumId, artist, artistId, genreList) ->
                 val i = index + 1
                 val genres = genreList.split("|")
                 val album = albumNames.getValue(albumId)
+                val globalPlays = madeGlobalPlays[index]
                 songJson("s$i", title, artist = artist, album = album, albumId = albumId, duration = 180 + i * 7).dropLast(1) +
-                    ""","artistId":"$artistId","coverArt":"al-$albumId","parent":"d-$albumId","path":"$artist/$album/${"%02d".format(i)} $title.flac","suffix":"flac","contentType":"audio/flac","bitDepth":24,"samplingRate":96000,"size":${48_000_000 + i * 1_000_000},"playCount":${i * 3},"genre":"${genres.first()}","genres":[${genres.joinToString(",") { """{"name":"$it"}""" }}],"year":1997,"track":$i,"discNumber":1,"bpm":${70 + i},"created":"2026-08-0${1 + i % 9}T10:00:00Z","played":"2026-09-27T21:${10 + i}:00Z","replayGain":{"trackGain":-7.4,"trackPeak":0.998,"albumGain":-8.1,"albumPeak":1.0}}"""
+                    ""","artistId":"$artistId","coverArt":"al-$albumId","parent":"d-$albumId","path":"$artist/$album/${"%02d".format(i)} $title.flac","suffix":"flac","contentType":"audio/flac","bitDepth":24,"samplingRate":96000,"size":${48_000_000 + i * 1_000_000},"playCount":${i * 3},"globalPlayCount":$globalPlays,"genre":"${genres.first()}","genres":[${genres.joinToString(",") { """{"name":"$it"}""" }}],"year":1997,"track":$i,"discNumber":1,"bpm":${70 + i},"created":"2026-08-0${1 + i % 9}T10:00:00Z","played":"2026-09-27T21:${10 + i}:00Z","replayGain":{"trackGain":-7.4,"trackPeak":0.998,"albumGain":-8.1,"albumPeak":1.0}}"""
             }.joinToString(",")
             val albums = listOf(
                 "a1|OK Computer|Radiohead|r1|1997", "a2|Kid A|Radiohead|r1|2000", "a3|Dummy|Portishead|r2|1994",
@@ -126,15 +132,27 @@ class ScreenShotsTest {
             }.joinToString(",")
             // OK Computer as its page reads it: two discs, each named.
             val okTitles = listOf("Airbag", "Paranoid Android", "Subterranean Homesick Alien", "Exit Music (For a Film)", "Let Down", "Karma Police", "Fitter Happier", "Electioneering", "Climbing Up the Walls", "No Surprises", "Lucky", "The Tourist")
+            val okGlobalPlays = listOf(
+                48_200_000L, 238_000_000L, 32_000_000L, 318_000_000L, 174_000_000L, 653_000_000L,
+                8_400_000L, 24_000_000L, 41_000_000L, 1_200_000_000L, 64_000_000L, 27_000_000L,
+            )
             val okSongs = okTitles.mapIndexed { index, title ->
                 val disc = if (index < 6) 1 else 2
                 val track = index % 6 + 1
+                val globalPlays = okGlobalPlays[index]
                 songJson("ok${index + 1}", title, artist = "Radiohead", album = "OK Computer", albumId = "a1", duration = 200 + index * 11).dropLast(1) +
-                    ""","artistId":"r1","coverArt":"al-a1","parent":"d-a1","path":"Radiohead/OK Computer/$disc-${"%02d".format(track)} $title.flac","suffix":"flac","contentType":"audio/flac","bitDepth":24,"samplingRate":96000,"track":$track,"discNumber":$disc,"playCount":${(index * 7) % 23},"year":1997,"genre":"Alternative"}"""
+                    ""","artistId":"r1","coverArt":"al-a1","parent":"d-a1","path":"Radiohead/OK Computer/$disc-${"%02d".format(track)} $title.flac","suffix":"flac","contentType":"audio/flac","bitDepth":24,"samplingRate":96000,"track":$track,"discNumber":$disc,"playCount":${(index * 7) % 23},"globalPlayCount":$globalPlays,"year":1997,"genre":"Alternative"}"""
             }.joinToString(",")
+            val creepTop = songJson("top-creep", "Creep", artist = "Radiohead", album = "Pablo Honey", albumId = "a13", duration = 238).dropLast(1) +
+                ""","artistId":"r1","coverArt":"al-a13","track":2,"discNumber":1,"playCount":42,"globalPlayCount":2400000000,"year":1992,"genre":"Alternative","isExternal":false}"""
+            val artistTopSongs = listOf(creepTop, okSongs).joinToString(",")
             // Amnesiac as Octo lists it for a listener who has two of its
             // songs: every track in album order, the rest found online.
             val amnesiacTitles = listOf("Packt Like Sardines in a Crushd Tin Box", "Pyramid Song", "Pulk/Pull Revolving Doors", "You and Whose Army?", "I Might Be Wrong", "Knives Out", "Morning Bell/Amnesiac", "Dollars and Cents", "Hunting Bears", "Like Spinning Plates", "Life in a Glasshouse")
+            val amnesiacGlobalPlays = listOf(
+                18_500_000L, 142_000_000L, 4_200_000L, 58_000_000L, 36_000_000L, 67_000_000L,
+                14_000_000L, 9_300_000L, 5_600_000L, 21_000_000L, 29_000_000L,
+            )
             val amnesiacOwned = setOf(2, 6)
             val amnesiacSongs = amnesiacTitles.mapIndexed { index, title ->
                 val track = index + 1
@@ -144,14 +162,15 @@ class ScreenShotsTest {
                     ""","suffix":"m4a","contentType":"audio/mp4","bitRate":128,"isrc":["GBAYE01000${"%02d".format(track)}"],"isExternal":true"""
                 }
                 songJson("am$track", title, artist = "Radiohead", album = "Amnesiac", albumId = "a9", duration = 190 + index * 13).dropLast(1) +
-                    ""","artistId":"r1","coverArt":"al-a9","track":$track,"discNumber":1,"year":2001,"genre":"Alternative"$file}"""
+                    ""","artistId":"r1","coverArt":"al-a9","track":$track,"discNumber":1,"year":2001,"genre":"Alternative","globalPlayCount":${amnesiacGlobalPlays[index]}$file}"""
             }
             // The two in the library are in its copy too.
             val amnesiacMine = amnesiacSongs.filterIndexed { index, _ -> index + 1 in amnesiacOwned }.joinToString(",")
             val demoTitles = listOf("I Promise", "Man of War", "Lift", "Lull", "Meeting in the Aisle", "Melatonin", "A Reminder", "Polyethylene", "Pearly", "Palo Alto", "How I Made My Millions", "Airbag (Live)")
+            val demoGlobalPlays = listOf(12_400_000L, 44_000_000L, 29_000_000L, 363_000L, 1_800_000L, 842_000L, 610_000L, 2_100_000L, 950_000L, 1_400_000L, 4_700_000L, 1_200L)
             val folderSongs = okSongs + "," + demoTitles.mapIndexed { index, title ->
                 songJson("ok${index + 13}", title, artist = "Radiohead", album = "OK Computer", albumId = "a1", duration = 190 + index * 9).dropLast(1) +
-                    ""","artistId":"r1","coverArt":"al-a1","parent":"d-a1","path":"Radiohead/OK Computer/3-${"%02d".format(index + 1)} $title.flac","suffix":"flac","contentType":"audio/flac","bitDepth":24,"samplingRate":96000,"track":${index + 1},"discNumber":3}"""
+                    ""","artistId":"r1","coverArt":"al-a1","parent":"d-a1","path":"Radiohead/OK Computer/3-${"%02d".format(index + 1)} $title.flac","suffix":"flac","contentType":"audio/flac","bitDepth":24,"samplingRate":96000,"track":${index + 1},"discNumber":3,"globalPlayCount":${demoGlobalPlays[index]}}"""
             }.joinToString(",")
             // Radiohead's releases, of every kind the artist page shelves.
             val releases = listOf(
@@ -173,7 +192,8 @@ class ScreenShotsTest {
                 songJson("o$i", "Old song $i", artist = "Radiohead", album = "Album number 3", albumId = "a3", duration = 200).dropLast(1) + ""","playCount":6,"played":"2025-09-0${i}T20:00:00Z"}"""
             }
             server.answer("ping", type = "octo")
-            server.answer("getOpenSubsonicExtensions", """"openSubsonicExtensions":[{"name":"songLyrics","versions":[1]},{"name":"octoAcquisitions","versions":[1]}]""", type = "octo")
+            server.answer("getOpenSubsonicExtensions", """"openSubsonicExtensions":[{"name":"songLyrics","versions":[1]},{"name":"octoAcquisitions","versions":[1]},{"name":"octoGlobalPlays","versions":[1]}]""", type = "octo")
+            server.answer("getGlobalPlayCounts", """"globalPlayCounts":{"pending":false,"entry":[]}""", type = "octo")
             server.answer("getAlbumList2", """"albumList2":{"album":[$albums]}""")
             server.answer("getArtists", """"artists":{"index":[{"name":"R","artist":[{"id":"r1","name":"Radiohead","albumCount":9},{"id":"r2","name":"Portishead","albumCount":3,"coverArt":"ar-r2"},{"id":"r3","name":"Massive Attack","albumCount":2,"coverArt":"ar-r3"},{"id":"r4","name":"Björk","albumCount":2,"coverArt":"ar-r4"}]}]}""")
             server.answer("search3", """"searchResult3":{"song":[$songs,$older,$okSongs,$amnesiacMine],"album":[{"id":"a1","name":"OK Computer","artist":"Radiohead"}],"artist":[{"id":"r1","name":"Radiohead"}]}""")
@@ -188,7 +208,7 @@ class ScreenShotsTest {
             server.answer("getPlaylist", """"playlist":{"id":"p1","name":"Late night","owner":"winters","comment":"For the drive home after midnight","public":false,"songCount":12,"entry":[$songs]}""")
             server.answer("getArtist", """"artist":{"id":"r1","name":"Radiohead","albumCount":10,"album":[$releases]}""")
             server.answer("getArtistInfo2", """"artistInfo2":{"biography":"$biography","similarArtist":[$similar]}""")
-            server.answer("getTopSongs", """"topSongs":{"song":[$okSongs]}""")
+            server.answer("getTopSongs", """"topSongs":{"song":[$artistTopSongs]}""")
             // The server's folders: Music, then Radiohead, then OK Computer.
             server.answerBy("getMusicDirectory") { request ->
                 when (request.url.queryParameter("id")) {

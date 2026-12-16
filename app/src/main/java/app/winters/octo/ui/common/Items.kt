@@ -509,7 +509,11 @@ private fun SongFace(
                 Text(if (stacked) stackedSubtitle(subtitle) else subtitle, style = OctoType.caption, color = OctoColors.TextMuted, maxLines = if (stacked) 2 else 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        val globalPlays = LocalGlobalPlays.current
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (globalPlays.enabled) {
+                GlobalPlaysSlot(globalPlays.countOf(track))
+            }
             // A song found online has no mark here: its artwork or add
             // button says it. Its length may only be learned by playing it.
             if (!ownership) SourceMark(track)

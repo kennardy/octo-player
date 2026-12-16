@@ -1296,6 +1296,38 @@ class SubsonicClient(
     suspend fun shares(): List<Share> =
         get("getShares", key = "shares", serializer = Shares.serializer(), default = Shares()).share
 
+    // Global play counts for up to 100 tracks on servers listing octoGlobalPlays.
+    // Returns positive counts known right now and whether background lookups are
+    // still pending on the server.
+    suspend fun getGlobalPlayCounts(
+        items: List<GlobalPlayCountItem>,
+        scope: String = "list",
+    ): GlobalPlayCountsResult {
+        val trimmed = items.take(100)
+        if (trimmed.isEmpty()) return GlobalPlayCountsResult(pending = false, counts = emptyMap())
+        val payload = json.encodeToString(
+            GlobalPlayCountsRequest.serializer(),
+            GlobalPlayCountsRequest(scope = scope, items = trimmed),
+        )
+        val request = Request.Builder()
+            .url(url("getGlobalPlayCounts"))
+            .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+        val answer = exchange(request, "getGlobalPlayCounts")
+        val wire = withContext(Dispatchers.Default) {
+            decode(answer, "globalPlayCounts", GlobalPlayCountsWire.serializer(), GlobalPlayCountsWire())
+        }
+        val counts = buildMap {
+            for (entry in wire.entry) {
+                val count = entry.globalPlayCount
+                if (entry.id.isNotEmpty() && count != null && count > 0L) {
+                    put(entry.id, count)
+                }
+            }
+        }
+        return GlobalPlayCountsResult(pending = wire.pending, counts = counts)
+    }
+
     suspend fun deleteShare(id: String) = send("deleteShare", listOf("id" to id))
 
     // Asks the server to read its music folders again. Needs an admin.

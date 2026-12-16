@@ -5,8 +5,11 @@ import app.winters.octo.query.SubsonicSongs
 import app.winters.octo.query.sortSongsBy
 import app.winters.octo.server.serverTime
 import app.winters.octo.sort.AlbumSort
+import app.winters.octo.sort.GlobalPlaysSort
 import app.winters.octo.sort.Listening
 import app.winters.octo.sort.SongSort
+import app.winters.octo.sort.SortList
+import app.winters.octo.sort.SortOption
 import app.winters.octo.sort.SortOrder
 import app.winters.octo.sort.byListening
 import app.winters.octo.sort.sortedByKey
@@ -17,7 +20,7 @@ import app.winters.octo.subsonic.Song
 // option of the same meaning, so a column runs its first way just as that
 // order does on the phone: names A to Z, dates newest first, lengths and
 // plays most first.
-enum class SongColumn(val title: String, val sort: SongSort?) {
+enum class SongColumn(val title: String, val sort: SortOption?) {
     Number("#", null),
     Title("Title", SongSort.Title),
     Artist("Artist", SongSort.Artist),
@@ -27,6 +30,7 @@ enum class SongColumn(val title: String, val sort: SongSort?) {
     Year("Year", SongSort.Year),
     Added("Added", SongSort.RecentlyAdded),
     Played("Last played", SongSort.RecentlyPlayed),
+    GlobalPlays("Plays", GlobalPlaysSort),
     Plays("Plays", SongSort.MostPlayed),
     Rating("Rating", SongSort.Rating),
     Format("Format", null),
@@ -36,11 +40,23 @@ enum class SongColumn(val title: String, val sort: SongSort?) {
     Length("Length", SongSort.Length),
     ;
 
+    // Header/picker label: when the server advertises global plays, personal
+    // play counts are labeled "My plays" so "Plays" unambiguously means global.
+    fun label(globalPlays: Boolean): String = if (this == Plays && globalPlays) "My plays" else title
+
     companion object {
-        fun of(sort: SongSort): SongColumn? = entries.firstOrNull { it.sort == sort }
+        fun of(sort: SortOption): SongColumn? = entries.firstOrNull { it.sort == sort }
 
         fun named(name: String): SongColumn? = entries.firstOrNull { it.name == name }
     }
+}
+
+// Decodes the saved desktop Songs order, supporting both shared SongSort options
+// and GlobalPlaysSort.
+fun decodeSongOrder(saved: String?): SortOrder = when (saved) {
+    "${GlobalPlaysSort.id}:desc" -> SortOrder(GlobalPlaysSort, descending = true)
+    "${GlobalPlaysSort.id}:asc" -> SortOrder(GlobalPlaysSort, descending = false)
+    else -> SortList.Songs.decode(saved)
 }
 
 // The order after clicking a column's heading: the same column turns the
@@ -61,7 +77,32 @@ private class SortKeys {
 // Songs in the chosen order, the shared way (names by their sort key,
 // missing years and dates last, an album's songs in album order among
 // ties, plays by the listening order), which live lists order by too.
-fun sortSongs(songs: List<Song>, order: SortOrder): List<Song> = sortSongsBy(songs, order, SubsonicSongs)
+// GlobalPlaysSort orders by positive global play count with missing/<=0 always last.
+fun sortSongs(songs: List<Song>, order: SortOrder, globalPlays: (Song) -> Long? = { it.globalPlayCount }): List<Song> {
+    if (order.by == GlobalPlaysSort) {
+        val keys = SortKeys()
+        val byTitle = compareBy<Song>({ keys.of(it.title) }, { keys.of(it.artist) }, { it.id })
+        return sortedByKey(songs, order.descending, { globalPlays(it)?.takeIf { p -> p > 0L } }, byTitle)
+    }
+    return sortSongsBy(songs, order, SubsonicSongs)
+}
+
+// Returns the original indices of `songs` in `order`, preserving exact positions
+// even when the same song id appears more than once (such as in a playlist).
+fun sortSongIndices(
+    songs: List<Song>,
+    order: SortOrder,
+    globalPlays: (Song) -> Long? = { it.globalPlayCount },
+): List<Int> {
+    if (songs.isEmpty()) return emptyList()
+    val byId = HashMap<String, ArrayDeque<Int>>(songs.size)
+    songs.forEachIndexed { index, song ->
+        byId.getOrPut(song.id) { ArrayDeque() }.addLast(index)
+    }
+    return sortSongs(songs, order, globalPlays).map { song ->
+        byId.getValue(song.id).removeFirst()
+    }
+}
 
 // Albums in the chosen order, by the shared album orders: names by their
 // sort key, missing years and dates last, plays by the listening order.

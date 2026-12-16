@@ -30,6 +30,7 @@ import app.winters.octo.desktop.home.HomeStore
 import app.winters.octo.desktop.home.KeptShelves
 import app.winters.octo.desktop.library.LibraryIndex
 import app.winters.octo.desktop.library.LibraryState
+import app.winters.octo.desktop.library.decodeSongOrder
 import app.winters.octo.home.HomeShelfStore
 import app.winters.octo.home.homeSectionOrder
 import app.winters.octo.desktop.library.LibraryStore
@@ -516,6 +517,17 @@ class AppState(
     internal val ratingOverrides = mutableStateMapOf<String, Int>()
     private val ratingOrder = ArrayDeque<String>()
 
+    // Hydrated global play counts by song id for the active connection.
+    // Declared before `init` because `signedIn()` calls `clearOverrides()`.
+    val globalPlaysCache = mutableStateMapOf<String, Long>()
+
+    // Monotonic tick bumped when `globalPlaysCache` receives new positive counts,
+    // so tables actively sorted by global plays re-sort smoothly.
+    var globalPlaysRevision by mutableStateOf(0)
+        private set
+
+    private val globalPlaysAttempted = HashSet<String>()
+
     internal fun starOverridesCount(): Int = starOverrides.size
 
     private fun putStarOverride(key: String, value: Boolean) {
@@ -559,6 +571,9 @@ class AppState(
             ratingOverrides.clear()
             ratingOrder.clear()
         }
+        globalPlaysCache.clear()
+        synchronized(globalPlaysAttempted) { globalPlaysAttempted.clear() }
+        globalPlaysRevision++
     }
 
     private fun reconcileOverrides(index: LibraryIndex) {
@@ -1650,6 +1665,37 @@ class AppState(
     val playlistDownloads: Boolean
         get() = connection?.playlistDownloads == true && outside.add == app.winters.octo.server.OutsideAdd.Download
 
+    // Whether the server provides YouTube Music global play counts (octoGlobalPlays).
+    val globalPlays: Boolean
+        get() = connection?.globalPlays == true
+
+    fun globalPlayCountOf(song: Song): Long? =
+        (globalPlaysCache[song.id] ?: song.globalPlayCount)?.takeIf { it > 0L }
+
+    fun globalPlaysSnapshot(): Map<String, Long> = HashMap(globalPlaysCache)
+
+    fun recordGlobalPlays(counts: Map<String, Long>) {
+        if (counts.isEmpty()) return
+        var changed = false
+        for ((id, count) in counts) {
+            if (count > 0L && globalPlaysCache[id] != count) {
+                globalPlaysCache[id] = count
+                changed = true
+            }
+        }
+        if (changed) {
+            globalPlaysRevision++
+            library?.updateGlobalPlays(counts)
+        }
+    }
+
+    internal fun isGlobalPlaysAttempted(id: String): Boolean =
+        synchronized(globalPlaysAttempted) { id in globalPlaysAttempted }
+
+    internal fun markGlobalPlaysAttempted(ids: Collection<String>) {
+        synchronized(globalPlaysAttempted) { globalPlaysAttempted.addAll(ids) }
+    }
+
     fun isStarred(song: Song): Boolean =
         starOverrides[song.id]
             ?: fetches?.landedId(song.id)?.let { starOverrides[it] }
@@ -1792,7 +1838,7 @@ class AppState(
 
     // Sort orders kept between runs.
 
-    var songOrder by mutableStateOf(SortList.Songs.decode(settings.current.songSort))
+    var songOrder by mutableStateOf(decodeSongOrder(settings.current.songSort))
         private set
 
     fun sortSongs(order: SortOrder) {

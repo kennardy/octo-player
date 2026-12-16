@@ -30,6 +30,7 @@ final class DataServices {
     let prefetcher: Prefetcher
     let controls: ServerControls
     let refresh: LibraryRefresh
+    let globalPlays: GlobalPlaysStore
 
     /// The saved songs, kept on the phone as they play.
     var streamCache: StreamCache { .shared }
@@ -83,14 +84,16 @@ final class DataServices {
         prefetcher.context = { [weak session] in session.map { StreamContext.now($0) } }
         controls = ServerControls(session: session, library: library, sync: serverSync)
         refresh = LibraryRefresh(device: device, sync: serverSync, downloads: downloads, session: session) { words in announce(words, false) }
+        globalPlays = GlobalPlaysStore(session: session, library: library)
         serverSwitch = ServerSwitch(session: session, library: library, sync: serverSync, listening: listening,
                                     favorites: favoriteSync, playlists: playlistSync)
         let offline = offline
         serverSwitch.onForgetDownloads { sourceId in await offline.forgetSource(sourceId) }
         // Covers named by a bare id are the server in use's.
         Covers.signedInSource.withLock { $0 = session.inUse?.sourceId }
-        watches.append(Watch({ [weak session] in session?.inUse?.sourceId }) { source in
+        watches.append(Watch({ [weak session] in session?.inUse?.sourceId }) { [weak globalPlays] source in
             Covers.signedInSource.withLock { $0 = source }
+            globalPlays?.serverChanged()
         })
     }
 
@@ -151,6 +154,7 @@ extension View {
             .environment(data.marks)
             .environment(data.controls)
             .environment(data.connectivity)
+            .environment(data.globalPlays)
             .environment(\.dataServices, data)
             .environment(\.refreshLibrary, { @MainActor in await refresh.refresh() })
     }

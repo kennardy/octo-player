@@ -36,12 +36,14 @@ import app.winters.octo.desktop.library.formatSummary
 import app.winters.octo.desktop.library.libraryShareOf
 import app.winters.octo.desktop.library.shelfAlbumsOf
 import app.winters.octo.desktop.library.librarySongs
+import app.winters.octo.desktop.library.rememberSorted
 import app.winters.octo.desktop.library.sortAlbums
 import app.winters.octo.desktop.search.FetchPhase
 import app.winters.octo.desktop.search.inFlight
 import app.winters.octo.desktop.nav.Page
 import app.winters.octo.desktop.nav.Visit
 import app.winters.octo.desktop.ui.AlbumMenu
+import app.winters.octo.desktop.ui.HydrateGlobalPlays
 import app.winters.octo.desktop.ui.LinkText
 import app.winters.octo.desktop.ui.PageSide
 import app.winters.octo.desktop.ui.SongTable
@@ -51,6 +53,7 @@ import app.winters.octo.desktop.ui.rememberLoad
 import app.winters.octo.desktop.ui.show
 import app.winters.octo.discovery.ONLY_MY_SONGS
 import app.winters.octo.sort.SortList
+import app.winters.octo.sort.SortOrder
 import app.winters.octo.subsonic.Album
 import app.winters.octo.subsonic.AlbumWithSongs
 import app.winters.octo.subsonic.Song
@@ -95,8 +98,15 @@ fun AlbumPage(app: AppState, visit: Visit, id: String) {
         val settings by app.settings.state.collectAsState()
         val libraryOnly = settings.libraryOnly(app.outsideMusic)
         var onlyMine by remember(album.id) { mutableStateOf(false) }
+        var order by remember(album.id) { mutableStateOf<SortOrder?>(null) }
         val songs = remember(whole, outside, libraryOnly, onlyMine) { librarySongs(whole, outside, libraryOnly || onlyMine) }
+        val displayed = rememberSorted(app, songs, order) ?: songs
+        HydrateGlobalPlays(app, songs, scope = "album")
         val headings = remember(album, songs) { discHeadings(songs, album.discTitles) }
+        val albumColumns = remember(app.globalPlays) {
+            if (app.globalPlays) listOf(SongColumn.Number, SongColumn.Title, SongColumn.Artist, SongColumn.GlobalPlays, SongColumn.Favourite, SongColumn.Length)
+            else listOf(SongColumn.Number, SongColumn.Title, SongColumn.Artist, SongColumn.Plays, SongColumn.Favourite, SongColumn.Length)
+        }
         val fetches = app.fetches
         val phases by remember(fetches) { fetches?.phases ?: MutableStateFlow(emptyMap()) }.collectAsState()
         val share = remember(whole, outside, phases, fetches) { libraryShareOf(whole, outside, phases, canFetch = fetches != null) }
@@ -113,13 +123,16 @@ fun AlbumPage(app: AppState, visit: Visit, id: String) {
             val columns = cardColumns(maxWidth)
             SongTable(
                 app,
-                songs,
-                listOf(SongColumn.Number, SongColumn.Title, SongColumn.Artist, SongColumn.Plays, SongColumn.Favourite, SongColumn.Length),
+                displayed,
+                albumColumns,
                 list,
                 id = "album",
+                order = order,
+                onSort = { order = it },
+                onResetSort = { order = null },
                 covers = false,
-                number = { index, song -> song.track?.toString() ?: "${index + 1}" },
-                groupTitle = { index -> headings.getOrNull(index) },
+                number = { index, song -> if (order == null) (song.track?.toString() ?: "${index + 1}") else "${index + 1}" },
+                groupTitle = { index -> if (order == null) headings.getOrNull(index) else null },
                 empty = {
                     NextStep(
                         "This album has no songs",
@@ -162,12 +175,12 @@ fun AlbumPage(app: AppState, visit: Visit, id: String) {
                         },
                         actionsLead = true,
                     ) {
-                        PlayAndShuffleWords({ app.play(songs) }, { app.play(songs, shuffle = true) }, enabled = songs.isNotEmpty())
+                        PlayAndShuffleWords({ app.play(displayed) }, { app.play(displayed, shuffle = true) }, enabled = displayed.isNotEmpty())
                         if (inLibrary) {
                             val starred = app.isAlbumStarred(album.id, album.starred ?: app.library?.index?.albums?.firstOrNull { it.id == album.id }?.starred)
                             HeaderIcon(if (starred) OctoIcons.Liked else OctoIcons.Like, if (starred) "Remove from favorites" else "Add to favorites", { app.setAlbumStarred(album.id, !starred) }, toggled = starred)
                         }
-                        HeaderIcon(OctoIcons.AddToQueue, "Add to queue", { app.addToQueue(songs) }, enabled = songs.isNotEmpty())
+                        HeaderIcon(OctoIcons.AddToQueue, "Add to queue", { app.addToQueue(displayed) }, enabled = displayed.isNotEmpty())
                         MoreButton(app, "More for this album") { close -> AlbumMenu(app, album.asAlbum(), close, outside = !inLibrary) }
                     }
                 }

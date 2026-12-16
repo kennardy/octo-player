@@ -4,6 +4,7 @@ import app.winters.octo.catalog.DRAWN_COVER_VERSION
 import app.winters.octo.covers.coverBucket
 import app.winters.octo.catalog.naturalSortKey
 import app.winters.octo.server.serverTime
+import app.winters.octo.sort.GlobalPlaysSort
 import app.winters.octo.sort.SongSort
 import app.winters.octo.sort.SortList
 import app.winters.octo.sort.SortOrder
@@ -32,10 +33,46 @@ class SongSortingTest {
     @Test
     fun everySortableColumnIsASharedSongOrder() {
         SongColumn.entries.filter { it.sort != null }.forEach { column ->
-            assertTrue("${column.title} is offered for songs", SortList.Songs.options.contains(column.sort!!))
+            assertTrue(
+                "${column.title} is offered for songs",
+                column.sort == GlobalPlaysSort || SortList.Songs.options.contains(column.sort!!),
+            )
             assertEquals(column, SongColumn.of(column.sort!!))
         }
         assertNull(SongColumn.Number.sort)
+    }
+
+    @Test
+    fun globalPlaysSortsDescendingByDefaultWithNullsAndZerosAlwaysLast() {
+        val tracks = listOf(
+            Song("a", "Creep", artist = "Radiohead", globalPlayCount = 2_400_000_000L),
+            Song("b", "Lull", artist = "Radiohead", globalPlayCount = null),
+            Song("c", "Karma Police", artist = "Radiohead", globalPlayCount = 653_000_000L),
+            Song("d", "Zero Track", artist = "Radiohead", globalPlayCount = 0L),
+            Song("e", "Deep Cut", artist = "Radiohead", globalPlayCount = 363_000L),
+        )
+        val start = SortList.Songs.default
+        val descOrder = start.clicking(SongColumn.GlobalPlays)
+        assertEquals(SortOrder(GlobalPlaysSort, descending = true), descOrder)
+        assertEquals(listOf("a", "c", "e", "b", "d"), ids(sortSongs(tracks, descOrder)))
+
+        val ascOrder = descOrder.clicking(SongColumn.GlobalPlays)
+        assertEquals(SortOrder(GlobalPlaysSort, descending = false), ascOrder)
+        assertEquals(listOf("e", "c", "a", "b", "d"), ids(sortSongs(tracks, ascOrder)))
+
+        assertEquals(descOrder, decodeSongOrder(SortList.Songs.encode(descOrder)))
+        assertEquals(ascOrder, decodeSongOrder(SortList.Songs.encode(ascOrder)))
+        assertEquals(listOf(0, 2, 4, 1, 3), sortSongIndices(tracks, descOrder))
+    }
+
+    @Test
+    fun globalPlaysColumnHidesWhenServerDoesNotAdvertiseExtension() {
+        val defaults = listOf(SongColumn.Number, SongColumn.Title, SongColumn.GlobalPlays, SongColumn.Length)
+        assertEquals(defaults, chosenColumns(null, defaults, globalPlays = true))
+        assertEquals(listOf(SongColumn.Number, SongColumn.Title, SongColumn.Length), chosenColumns(null, defaults, globalPlays = false))
+        assertEquals("Plays", SongColumn.GlobalPlays.label(globalPlays = true))
+        assertEquals("My plays", SongColumn.Plays.label(globalPlays = true))
+        assertEquals("Plays", SongColumn.Plays.label(globalPlays = false))
     }
 
     @Test

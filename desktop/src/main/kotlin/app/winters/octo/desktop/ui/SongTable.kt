@@ -163,6 +163,7 @@ import app.winters.octo.desktop.ratingOf
 import app.winters.octo.desktop.removeFromPlaylist
 import app.winters.octo.desktop.removeFromQueue
 import app.winters.octo.desktop.settings.TablePrefs
+import app.winters.octo.discovery.formatGlobalPlays
 import app.winters.octo.server.serverTime
 import app.winters.octo.sort.SortOrder
 import app.winters.octo.subsonic.Song
@@ -214,6 +215,7 @@ fun SongTable(
     id: String = "songs",
     order: SortOrder? = null,
     onSort: ((SortOrder) -> Unit)? = null,
+    onResetSort: (() -> Unit)? = null,
     // Whether rows may show covers (at the roomy height); an album's own
     // table need not.
     covers: Boolean = true,
@@ -245,7 +247,8 @@ fun SongTable(
 ) {
     val settings by app.settings.state.collectAsState()
     val prefs = settings.tables[id]
-    val chosen = remember(prefs, columns) { chosenColumns(prefs, columns) }
+    val globalPlays = app.globalPlays
+    val chosen = remember(prefs, columns, globalPlays) { chosenColumns(prefs, columns, globalPlays) }
     val rows = remember(songs) { rowsOf(songs) }
     val keys = remember(rows) { rows.map(TableRow::key) }
     val selection = remember(id) { TableSelection() }
@@ -389,10 +392,10 @@ fun SongTable(
     ) {
         val usable = maxWidth - padding.calculateStartPadding(LayoutDirection.Ltr) - padding.calculateEndPadding(LayoutDirection.Ltr) - Space.M * 2 -
             (if (marks) MarkWidth + ColumnGap else Space.None)
-        val shown = remember(chosen, usable, prefs) { fitColumns(chosen, usable, prefs) }
-        val widths = remember(shown, usable, prefs) { columnWidths(shown, usable, prefs) }
+        val shown = remember(chosen, usable, prefs, globalPlays) { fitColumns(chosen, usable, prefs, globalPlays) }
+        val widths = remember(shown, usable, prefs, globalPlays) { columnWidths(shown, usable, prefs, globalPlays) }
         // A column's width now: while its edge is dragged, where the drag has got to.
-        fun widthOf(column: SongColumn): Dp = dragging[column] ?: widths[column] ?: widthOf(column, prefs)
+        fun widthOf(column: SongColumn): Dp = dragging[column] ?: widths[column] ?: widthOf(column, prefs, globalPlays)
         fun cell(scope: RowScope, column: SongColumn): Modifier =
             with(scope) { if (column == SongColumn.Title) Modifier.weight(1f) else Modifier.width(widthOf(column)) }
         val favouriteShown = SongColumn.Favourite in shown
@@ -412,7 +415,7 @@ fun SongTable(
             }
             stickyHeader(key = HeaderKey) {
                 HeaderRow(
-                    app, id, shown, chosen, columns, order, onSort, stuck, marks, padding,
+                    app, id, shown, chosen, columns, order, onSort, onResetSort, stuck, marks, padding,
                     cell = ::cell,
                     widthNow = ::widthOf,
                     onDrag = { column, change -> dragging[column] = (widthOf(column) + change).coerceAtLeast(specOf(column).min) },
@@ -548,6 +551,7 @@ private fun WaitingRow(n: Int, shown: List<SongColumn>, height: Dp, covers: Bool
                     }
                     SongColumn.Artist -> bar(listOf(72, 88, 64, 80)[n % 4].dp)
                     SongColumn.Album -> bar(listOf(110, 90, 124, 100)[n % 4].dp)
+                    SongColumn.GlobalPlays -> bar(32.dp)
                     SongColumn.Length -> bar(28.dp)
                     else -> Unit
                 }
@@ -599,6 +603,7 @@ private fun HeaderRow(
     defaults: List<SongColumn>,
     order: SortOrder?,
     onSort: ((SortOrder) -> Unit)?,
+    onResetSort: (() -> Unit)?,
     stuck: Boolean,
     // Whether the rows carry a library mark before their end.
     marks: Boolean,
@@ -630,21 +635,39 @@ private fun HeaderRow(
                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Glyph(OctoIcons.Cloud, size = IconSize.Inline, tint = OctoColors.TextMuted) }
                     }
                 }
-                val sortable = onSort != null && order != null && column.sort != null
-                val active = sortable && order.by == column.sort
+                val columnLabel = column.label(app.globalPlays)
+                val opt = column.sort
+                val sortable = onSort != null && opt != null
+                val resettable = column == SongColumn.Number && order != null && onResetSort != null
+                val active = sortable && order != null && order.by == opt
                 // A sortable heading is a target as tall as the heading row.
                 Box(
                     cell(this, column).fillMaxHeight().then(
-                        if (sortable) {
-                            Modifier
-                                .pointerHoverIcon(PointerIcon.Hand)
-                                .clickable(role = Role.Button) { onSort(order.clicking(column)) }
-                                .semantics(mergeDescendants = true) {
-                                    contentDescription = "Sort by ${column.title}"
-                                    if (active) stateDescription = if (order.descending) "Sorted high to low" else "Sorted low to high"
-                                }
-                        } else {
-                            Modifier
+                        when {
+                            sortable -> {
+                                Modifier
+                                    .pointerHoverIcon(PointerIcon.Hand)
+                                    .clickable(role = Role.Button) {
+                                        when {
+                                            order == null -> onSort(SortOrder(opt, opt.startsDescending))
+                                            order.by == opt && onResetSort != null && order.descending != opt.startsDescending -> onResetSort()
+                                            else -> onSort(order.clicking(column))
+                                        }
+                                    }
+                                    .semantics(mergeDescendants = true) {
+                                        contentDescription = "Sort by $columnLabel"
+                                        if (active) stateDescription = if (order.descending) "Sorted high to low" else "Sorted low to high"
+                                    }
+                            }
+                            resettable -> {
+                                Modifier
+                                    .pointerHoverIcon(PointerIcon.Hand)
+                                    .clickable(role = Role.Button) { onResetSort() }
+                                    .semantics(mergeDescendants = true) {
+                                        contentDescription = "Return to default order"
+                                    }
+                            }
+                            else -> Modifier
                         },
                     ),
                     contentAlignment = if (specOf(column).endAligned) Alignment.CenterEnd else Alignment.CenterStart,
@@ -654,8 +677,12 @@ private fun HeaderRow(
                             OctoTooltip(if (sortable) "Sort by favorites" else "Favorites") {
                                 Glyph(OctoIcons.Like, size = IconSize.Inline, tint = if (active) OctoColors.TextPrimary else OctoColors.TextMuted)
                             }
+                        } else if (resettable) {
+                            OctoTooltip("Return to default order") {
+                                Txt(columnLabel.uppercase(), DesktopType.label, OctoColors.TextPrimary)
+                            }
                         } else {
-                            Txt(column.title.uppercase(), DesktopType.label, if (active) OctoColors.TextPrimary else OctoColors.TextMuted)
+                            Txt(columnLabel.uppercase(), DesktopType.label, if (active) OctoColors.TextPrimary else OctoColors.TextMuted)
                         }
                         if (active) Glyph(if (order.descending) OctoIcons.Descending else OctoIcons.Ascending, Modifier.padding(start = Space.Xs), size = IconSize.Inline - Space.Xxs, exact = true)
                     }
@@ -695,13 +722,14 @@ private val ColumnsMenuWidth = FrameSize.Menu
 @Composable
 private fun androidx.compose.foundation.layout.ColumnScope.ColumnsMenu(app: AppState, id: String, chosen: List<SongColumn>, defaults: List<SongColumn>, close: () -> Unit) {
     val settings by app.settings.state.collectAsState()
-    val now = chosenColumns(settings.tables[id], defaults)
+    val globalPlays = app.globalPlays
+    val now = chosenColumns(settings.tables[id], defaults, globalPlays)
     MenuTitle("Columns")
-    AllColumns.filter { it != SongColumn.Title }.forEach { column ->
+    AllColumns.filter { it != SongColumn.Title && (globalPlays || it != SongColumn.GlobalPlays) }.forEach { column ->
         val on = column in now
         Row(Modifier.fillMaxWidth().padding(horizontal = Space.Xs), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) {
-                MenuRow(column.title, {
+                MenuRow(column.label(globalPlays), {
                     val next = if (on) now - column else now + column
                     app.updateTable(id) { it.copy(columns = next.map(SongColumn::name)) }
                 }, if (on) OctoIcons.Check else null)
@@ -920,6 +948,7 @@ private fun SongCell(
         SongColumn.Year -> Txt(song.year?.takeIf { it > 0 }?.toString().orEmpty(), numbers, muted, align = TextAlign.End)
         SongColumn.Added -> Txt(dateText(song.created), numbers, muted)
         SongColumn.Played -> Txt(dateText(song.played), numbers, muted)
+        SongColumn.GlobalPlays -> Txt(formatGlobalPlays(app.globalPlayCountOf(song)), numbers, muted, align = TextAlign.End)
         SongColumn.Plays -> if (!outside) Txt(song.playCount?.takeIf { it > 0 }?.toString().orEmpty(), numbers, muted, align = TextAlign.End)
         // Shown only: rating is in the menu, where a stray click cannot set
         // it (on an Octo server one star can take a song out of the library).

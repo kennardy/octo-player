@@ -195,6 +195,10 @@ fun PlaylistScreen(
             val haptics = LocalHapticFeedback.current
             val listState = rememberLazyListState()
             val items = rememberListRows(vm.rows, listState, above = 1)
+            val visiblePlaylistTracks = remember(items.itemCount) {
+                (0 until minOf(items.itemCount, 50)).mapNotNull { items.peek(it)?.row?.track }
+            }
+            app.winters.octo.ui.common.HydrateGlobalPlays(visiblePlaylistTracks, scope = "list", maxItems = 50)
             // A drag moves the row on screen at once, from one place to
             // another among the rows read; the playlist catches up on drop.
             var drag by remember { mutableStateOf<Pair<Int, Int>?>(null) }

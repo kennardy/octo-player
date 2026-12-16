@@ -17,8 +17,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import app.winters.octo.design.Corner
@@ -39,12 +41,14 @@ import app.winters.octo.desktop.library.SongColumn
 import app.winters.octo.desktop.library.climbFolders
 import app.winters.octo.desktop.library.folderCount
 import app.winters.octo.desktop.library.folderPath
+import app.winters.octo.desktop.library.rememberSorted
 import app.winters.octo.desktop.library.totalLengthText
 import app.winters.octo.desktop.nav.FolderStep
 import app.winters.octo.desktop.nav.Page
 import app.winters.octo.desktop.nav.ScrollSpot
 import app.winters.octo.desktop.nav.Visit
 import app.winters.octo.desktop.ui.Load
+import app.winters.octo.desktop.ui.HydrateGlobalPlays
 import app.winters.octo.desktop.ui.LoadingLine
 import app.winters.octo.desktop.ui.PageSide
 import app.winters.octo.desktop.ui.LocalBottomRoom
@@ -54,6 +58,7 @@ import app.winters.octo.desktop.ui.pagePadding
 import app.winters.octo.desktop.ui.SongTable
 import app.winters.octo.desktop.ui.rememberListState
 import app.winters.octo.desktop.ui.rememberLoad
+import app.winters.octo.sort.SortOrder
 import app.winters.octo.subsonic.DirectoryRef
 import app.winters.octo.subsonic.MusicDirectory
 import app.winters.octo.subsonic.SubsonicException
@@ -62,7 +67,7 @@ import app.winters.octo.subsonic.SubsonicException
 // artists and albums: breadcrumbs back up, the folders inside with their
 // counts when the server gives them, and the songs.
 
-private val FolderColumns = listOf(SongColumn.Number, SongColumn.Title, SongColumn.Artist, SongColumn.Album, SongColumn.Length)
+private val FolderColumns = listOf(SongColumn.Number, SongColumn.Title, SongColumn.Artist, SongColumn.Album, SongColumn.GlobalPlays, SongColumn.Length)
 
 // The server's folders from the top, as it files them.
 @Composable
@@ -82,12 +87,18 @@ fun FoldersPage(app: AppState, visit: Visit) {
         }
         is Load.Ready -> {
             val top = state.data
+            var order by remember { mutableStateOf<SortOrder?>(null) }
+            val displayed = rememberSorted(app, top.songs, order) ?: top.songs
+            HydrateGlobalPlays(app, top.songs, scope = "list", limit = 100)
             SongTable(
                 app,
-                top.songs,
+                displayed,
                 FolderColumns,
                 list,
                 id = "folder",
+                order = order,
+                onSort = { order = it },
+                onResetSort = { order = null },
                 covers = false,
                 empty = {
                     if (top.folders.isEmpty()) {
@@ -151,6 +162,9 @@ private fun FolderBody(app: AppState, visit: Visit, folder: MusicDirectory, give
         }
     }
     val songs = folder.songs
+    var order by remember(folder.id) { mutableStateOf<SortOrder?>(null) }
+    val displayed = rememberSorted(app, songs, order) ?: songs
+    HydrateGlobalPlays(app, songs, scope = "list", limit = 100)
     val shown = remember(folder, focus) { focus?.let { wanted -> songs.firstOrNull { it.id == wanted } } }
     // Straight to the song, before the first frame, unless this visit was
     // already scrolled (coming back to it). The table's rows start after
@@ -169,15 +183,18 @@ private fun FolderBody(app: AppState, visit: Visit, folder: MusicDirectory, give
         if (shown != null) QuietLine("Showing ${shown.title}", "Play it", { app.play(songs, songs.indexOf(shown)) })
         SongTable(
             app,
-            songs,
+            displayed,
             FolderColumns,
             list,
             Modifier.weight(1f),
             id = "folder",
+            order = order,
+            onSort = { order = it },
+            onResetSort = { order = null },
             // Under the quiet line, the page starts closer to the top.
             padding = if (shown != null) pagePadding(LocalBottomRoom.current, top = Space.S) else pagePadding(LocalBottomRoom.current),
             covers = false,
-            number = { index, song -> song.track?.toString() ?: "${index + 1}" },
+            number = { index, song -> if (order == null) (song.track?.toString() ?: "${index + 1}") else "${index + 1}" },
             empty = {
                 if (folder.folders.isEmpty()) {
                     val up = trail.lastOrNull()
@@ -204,7 +221,7 @@ private fun FolderBody(app: AppState, visit: Visit, folder: MusicDirectory, give
                             }
                         }
                     },
-                    actions = if (songs.isEmpty()) null else ({ PlayAndShuffle({ app.play(songs) }, { app.play(songs, shuffle = true) }) }),
+                    actions = if (displayed.isEmpty()) null else ({ PlayAndShuffle({ app.play(displayed) }, { app.play(displayed, shuffle = true) }) }),
                 )
             }
             val inside = trail + FolderStep(folder.id, name)

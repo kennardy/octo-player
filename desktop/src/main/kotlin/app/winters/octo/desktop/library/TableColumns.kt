@@ -18,6 +18,7 @@ fun specOf(column: SongColumn): ColumnSpec = when (column) {
     SongColumn.Composer -> ColumnSpec(150.dp, 70.dp, resizable = true, endAligned = false)
     SongColumn.Year -> ColumnSpec(56.dp, 48.dp, resizable = false, endAligned = true)
     SongColumn.Added, SongColumn.Played -> ColumnSpec(112.dp, 80.dp, resizable = true, endAligned = false)
+    SongColumn.GlobalPlays -> ColumnSpec(68.dp, 56.dp, resizable = false, endAligned = true)
     SongColumn.Plays -> ColumnSpec(56.dp, 48.dp, resizable = false, endAligned = true)
     SongColumn.Rating -> ColumnSpec(84.dp, 84.dp, resizable = false, endAligned = false)
     SongColumn.Format -> ColumnSpec(96.dp, 64.dp, resizable = true, endAligned = false)
@@ -38,32 +39,36 @@ val RowEnd = 32.dp
 private val GiveWay = listOf(
     SongColumn.Size, SongColumn.Bpm, SongColumn.Format, SongColumn.Composer, SongColumn.Genre,
     SongColumn.Played, SongColumn.Added, SongColumn.Rating, SongColumn.Plays, SongColumn.Year,
-    SongColumn.Album, SongColumn.Artist,
+    SongColumn.Album, SongColumn.GlobalPlays, SongColumn.Artist,
 )
 
 // The columns shown, in the listener's order when they chose one, else
-// the table's own, with names no longer known left out.
-fun chosenColumns(prefs: TablePrefs?, defaults: List<SongColumn>): List<SongColumn> {
+// the table's own, with names no longer known left out. GlobalPlays is
+// stripped completely when the server does not advertise octoGlobalPlays.
+fun chosenColumns(prefs: TablePrefs?, defaults: List<SongColumn>, globalPlays: Boolean = true): List<SongColumn> {
     val named = prefs?.columns?.mapNotNull(SongColumn::named)?.distinct().orEmpty()
-    val shown = named.ifEmpty { defaults }
+    val base = named.ifEmpty { defaults }
+    val shown = if (globalPlays) base else base.filterNot { it == SongColumn.GlobalPlays }
     // A table always has its titles.
     return if (SongColumn.Title in shown) shown else listOf(SongColumn.Title) + shown
 }
 
 // The width each shown column gets, from the listener's drags where there
-// are any.
-fun widthOf(column: SongColumn, prefs: TablePrefs?): Dp {
+// are any. When `globalPlays` is true, personal `Plays` is labeled "My plays"
+// and needs slightly more room so the heading never truncates.
+fun widthOf(column: SongColumn, prefs: TablePrefs?, globalPlays: Boolean = false): Dp {
     val spec = specOf(column)
+    val base = if (column == SongColumn.Plays && globalPlays) 72.dp else spec.width
     val dragged = prefs?.widths?.get(column.name)?.takeIf { spec.resizable }?.dp
-    return (dragged ?: spec.width).coerceAtLeast(spec.min)
+    return (dragged ?: base).coerceAtLeast(spec.min)
 }
 
 // The columns that fit in `width`, leaving out the least needed until the
 // rest, with the title at its least, fit.
-fun fitColumns(columns: List<SongColumn>, width: Dp, prefs: TablePrefs? = null): List<SongColumn> {
+fun fitColumns(columns: List<SongColumn>, width: Dp, prefs: TablePrefs? = null, globalPlays: Boolean = false): List<SongColumn> {
     val shown = columns.toMutableList()
     fun needed(): Dp = shown.fold(RowEnd) { sum, column ->
-        sum + ColumnGap + if (column == SongColumn.Title) specOf(column).min else widthOf(column, prefs)
+        sum + ColumnGap + if (column == SongColumn.Title) specOf(column).min else widthOf(column, prefs, globalPlays)
     }
     for (column in GiveWay) {
         if (needed() <= width) break
@@ -83,15 +88,15 @@ private const val TITLE_SHARES = 3
 // share spare room with the title (the title three parts to their one
 // each, up to twice their own width), and give room back, down to their
 // least, when the title would be narrower than its own width.
-fun columnWidths(shown: List<SongColumn>, width: Dp, prefs: TablePrefs? = null): Map<SongColumn, Dp> {
-    val widths = shown.filter { it != SongColumn.Title }.associateWith { widthOf(it, prefs) }.toMutableMap()
+fun columnWidths(shown: List<SongColumn>, width: Dp, prefs: TablePrefs? = null, globalPlays: Boolean = false): Map<SongColumn, Dp> {
+    val widths = shown.filter { it != SongColumn.Title }.associateWith { widthOf(it, prefs, globalPlays) }.toMutableMap()
     val flex = widths.keys.filter { it in Flexible && prefs?.widths?.get(it.name) == null }
     if (flex.isEmpty() || SongColumn.Title !in shown) return widths
     val used = widths.values.fold(RowEnd + ColumnGap * shown.size) { sum, w -> sum + w }
     val spare = width - used - specOf(SongColumn.Title).width
     if (spare > 0.dp) {
         val part = spare / (flex.size + TITLE_SHARES)
-        flex.forEach { column -> widths[column] = (widths.getValue(column) + part).coerceAtMost(widthOf(column, prefs) * 2) }
+        flex.forEach { column -> widths[column] = (widths.getValue(column) + part).coerceAtMost(widthOf(column, prefs, globalPlays) * 2) }
     } else {
         val room = flex.associateWith { widths.getValue(it) - specOf(it).min }
         val total = room.values.fold(0.dp) { sum, w -> sum + w }

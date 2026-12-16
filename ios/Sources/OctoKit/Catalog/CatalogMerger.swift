@@ -231,6 +231,7 @@ private final class MergingSong {
     var genre: String
     var rating: Int?
     var explicit: Bool?
+    var globalPlayCount: Int64?
     var addedAt: Int64
     var artist: String
     var credits: Int
@@ -248,6 +249,7 @@ private final class MergingSong {
         genre = base.genre
         rating = base.rating.flatMap { (1...5).contains($0) ? $0 : nil }
         explicit = base.explicit
+        globalPlayCount = base.globalPlayCount.flatMap { $0 > 0 ? $0 : nil }
         addedAt = base.addedAt
         artist = base.artist
         credits = splitLines(base.artists).count
@@ -263,6 +265,9 @@ private final class MergingSong {
         if genre.isEmpty { genre = copy.genre }
         rating = rating ?? copy.rating.flatMap { (1...5).contains($0) ? $0 : nil }
         explicit = explicit ?? copy.explicit
+        if let plays = copy.globalPlayCount, plays > 0 {
+            globalPlayCount = max(globalPlayCount ?? 0, plays)
+        }
         addedAt = earliestAdded([addedAt, copy.addedAt])
         let copyCredits = splitLines(copy.artists).count
         if copyCredits > credits && !copy.artist.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -297,7 +302,8 @@ private final class MergingSong {
             genre: genre,
             onPhone: onPhone,
             rating: rating ?? 0,
-            explicit: explicit
+            explicit: explicit,
+            globalPlayCount: globalPlayCount
         )
     }
 }

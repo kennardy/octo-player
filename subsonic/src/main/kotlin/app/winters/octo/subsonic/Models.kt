@@ -127,6 +127,8 @@ data class Song(
     val created: String? = null,
     val played: String? = null,
     val playCount: Long? = null,
+    // Global play count from YouTube Music on servers listing octoGlobalPlays.
+    val globalPlayCount: Long? = null,
     // How loud the song is, from an OpenSubsonic server, and the signed-in
     // user's rating of it from 1 to 5.
     val replayGain: SongReplayGain? = null,

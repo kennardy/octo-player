@@ -161,7 +161,8 @@ public func buildServerCatalog(_ sourceId: String, _ library: ServerLibrary, pro
                 mbRecordingId: musicId(song.musicBrainzId),
                 mbAlbumId: musicId(listedAlbum?.musicBrainzId),
                 mbArtistIds: joinLines(unique(song.artists.compactMap { artistMusicIds[$0.id] })),
-                personal: song.octoPersonal
+                personal: song.octoPersonal,
+                globalPlayCount: song.globalPlayCount.flatMap { $0 > 0 ? $0 : nil }
             ))
         }
     }

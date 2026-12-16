@@ -47,6 +47,7 @@ import app.winters.octo.desktop.ui.PageLoadingLine
 import app.winters.octo.desktop.ui.ReadAgainLine
 import app.winters.octo.desktop.ui.readingAgain
 import app.winters.octo.desktop.ui.FilterBar
+import app.winters.octo.desktop.ui.HydrateGlobalPlays
 import app.winters.octo.desktop.ui.LocalBottomRoom
 import app.winters.octo.desktop.ui.NoMatches
 import app.winters.octo.desktop.ui.PageTitle
@@ -151,7 +152,8 @@ private fun GenreBody(
     fields: SongFields<Song>,
 ) {
     var order by remember { mutableStateOf(SortList.GenreSongs.default) }
-    val songs = rememberFiltered(rememberSorted(contents.songs, order), query, fields)?.songs ?: return PageLoadingLine()
+    val songs = rememberFiltered(rememberSorted(app, contents.songs, order), query, fields)?.songs ?: return PageLoadingLine()
+    HydrateGlobalPlays(app, songs, scope = "list", limit = 50)
     val covers = remember(contents) { mosaicCovers(contents.albums) }
     var artistsAll by remember(name) { mutableStateOf(false) }
     val spots = remember(name) { HashMap<String, Int>() }
@@ -166,7 +168,7 @@ private fun GenreBody(
         SongTable(
             app,
             songs,
-            listOf(SongColumn.Number, SongColumn.Title, SongColumn.Artist, SongColumn.Album, SongColumn.Year, SongColumn.Favourite, SongColumn.Length),
+            listOf(SongColumn.Number, SongColumn.Title, SongColumn.Artist, SongColumn.Album, SongColumn.Year, SongColumn.GlobalPlays, SongColumn.Favourite, SongColumn.Length),
             list,
             id = "genre",
             order = order,

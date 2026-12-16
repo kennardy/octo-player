@@ -76,6 +76,7 @@ private func songSqlKeys(_ sort: SongSort) -> [SqlKey] {
          SqlKey(expr: "t.id")]
     case .liked: [chosen(songLiked), SqlKey(expr: songTitle), SqlKey(expr: "t.id")]
     case .dateLiked: [missingLast("\(songLikedAt) IS NULL"), chosen(songLikedAt), SqlKey(expr: songTitle), SqlKey(expr: "t.id")]
+    case .mostPopular: [missingLast("t.globalPlayCount IS NULL"), chosen("t.globalPlayCount"), SqlKey(expr: songTitle), SqlKey(expr: "t.id")]
     }
 }
 

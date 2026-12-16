@@ -10,7 +10,7 @@ public struct NewerCatalogFile: Error, Equatable, Sendable {
 /// The library database's tables. Raise `version` and add a step to `migrations` when a table
 /// changes; a step runs once on a file made by the version before it.
 enum Schema {
-    static let version = 5
+    static let version = 6
 
     static let create = """
     CREATE TABLE IF NOT EXISTS track (
@@ -19,7 +19,7 @@ enum Schema {
         albumId TEXT NOT NULL, trackNo INTEGER, discNo INTEGER, year INTEGER, durationMs INTEGER NOT NULL,
         addedAt INTEGER NOT NULL, mimeType TEXT, sizeBytes INTEGER, artwork TEXT, uri TEXT,
         albumOrder INTEGER NOT NULL DEFAULT 0, relinkKey TEXT NOT NULL DEFAULT '', genre TEXT NOT NULL DEFAULT '',
-        onPhone INTEGER NOT NULL DEFAULT 1, rating INTEGER NOT NULL DEFAULT 0, explicit INTEGER);
+        onPhone INTEGER NOT NULL DEFAULT 1, rating INTEGER NOT NULL DEFAULT 0, explicit INTEGER, globalPlayCount INTEGER);
     CREATE INDEX IF NOT EXISTS index_track_albumId ON track (albumId);
     CREATE INDEX IF NOT EXISTS index_track_artistId ON track (artistId);
     CREATE INDEX IF NOT EXISTS index_track_sourceId ON track (sourceId);
@@ -55,7 +55,7 @@ enum Schema {
         albumPeak REAL, baseGain REAL, fallbackGain REAL, rating INTEGER, mergedId TEXT NOT NULL DEFAULT '',
         originalYear INTEGER, genres TEXT NOT NULL DEFAULT '', artists TEXT NOT NULL DEFAULT '', composer TEXT, bpm INTEGER,
         comment TEXT, explicit INTEGER, discTitle TEXT, mbRecordingId TEXT, mbAlbumId TEXT, mbReleaseGroupId TEXT,
-        mbArtistIds TEXT NOT NULL DEFAULT '', personal INTEGER NOT NULL DEFAULT 0);
+        mbArtistIds TEXT NOT NULL DEFAULT '', personal INTEGER NOT NULL DEFAULT 0, globalPlayCount INTEGER);
     CREATE INDEX IF NOT EXISTS index_source_track_sourceId ON source_track (sourceId);
     CREATE INDEX IF NOT EXISTS index_source_track_mergedId ON source_track (mergedId);
     CREATE INDEX IF NOT EXISTS index_source_track_nativeId ON source_track (sourceId, nativeId);
@@ -116,7 +116,7 @@ enum Schema {
         id TEXT NOT NULL PRIMARY KEY, sourceId TEXT NOT NULL, nativeId TEXT NOT NULL, title TEXT NOT NULL,
         artist TEXT NOT NULL, album TEXT NOT NULL, albumId TEXT, artistId TEXT, durationMs INTEGER NOT NULL, coverId TEXT,
         mimeType TEXT, bitrate INTEGER, seenAt INTEGER NOT NULL, requestedAt INTEGER NOT NULL DEFAULT 0,
-        adoptedId TEXT NOT NULL DEFAULT '', explicit INTEGER);
+        adoptedId TEXT NOT NULL DEFAULT '', explicit INTEGER, globalPlayCount INTEGER);
     CREATE INDEX IF NOT EXISTS index_online_song_sourceId ON online_song (sourceId);
     CREATE INDEX IF NOT EXISTS index_online_song_requestedAt ON online_song (requestedAt);
 
@@ -193,6 +193,11 @@ enum Schema {
                 for step in found..<version {
                     if let sql = migrations[step] { try db.execute(sql) }
                 }
+                if found < 6 && version >= 6 {
+                    try ensureColumn(db, table: "track", column: "globalPlayCount", definition: "INTEGER")
+                    try ensureColumn(db, table: "source_track", column: "globalPlayCount", definition: "INTEGER")
+                    try ensureColumn(db, table: "online_song", column: "globalPlayCount", definition: "INTEGER")
+                }
                 try db.execute(create)
             }
             try db.execute("PRAGMA user_version = \(version)")
@@ -202,5 +207,14 @@ enum Schema {
             try? db.execute("ROLLBACK")
             throw error
         }
+    }
+
+    /// Adds a column to an existing table if the table exists and does not yet have it.
+    private static func ensureColumn(_ db: SQLiteDatabase, table: String, column: String, definition: String) throws {
+        let exists = try db.scalar("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?", [table])
+        guard exists > 0 else { return }
+        let columns = try db.query("PRAGMA table_info(\(table))") { $0.string("name") }
+        guard !columns.contains(column) else { return }
+        try db.execute("ALTER TABLE \(table) ADD COLUMN \(column) \(definition);")
     }
 }

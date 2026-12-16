@@ -53,6 +53,7 @@ import app.winters.octo.desktop.ui.ControlLine
 import app.winters.octo.desktop.ui.PageTitle
 import app.winters.octo.desktop.ui.TitleToLine
 import app.winters.octo.desktop.ui.LoadingLine
+import app.winters.octo.desktop.ui.HydrateGlobalPlays
 import app.winters.octo.desktop.ui.LocalBottomRoom
 import app.winters.octo.desktop.ui.SectionTitle
 import app.winters.octo.desktop.ui.pagePadding
@@ -214,6 +215,11 @@ private fun ChoiceLine(label: String, detail: String, enabled: Boolean, onClick:
 private fun LazyListScope.chartSongs(app: AppState, top: TopSongs, shown: Int?) {
     val entries = top.entry.filter { it.song != null }.let { if (shown != null) it.take(shown) else it }
     val songs = entries.map { it.song!! }
+    if (songs.isNotEmpty()) {
+        item(key = "chart-hydrate:${top.country.orEmpty()}:${top.chart}") {
+            HydrateGlobalPlays(app, songs, scope = "list", limit = 100)
+        }
+    }
     itemsIndexed(entries, key = { i, e -> "chart:${top.country.orEmpty()}:${top.chart}:$i:${e.song!!.id}" }) { index, entry ->
         Box(Modifier.animateItem()) { RankedSong(app, songs, index, entry, withArtist = true) }
     }

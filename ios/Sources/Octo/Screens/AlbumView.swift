@@ -15,6 +15,7 @@ struct AlbumView: View {
     @Environment(Downloads.self) private var downloads
     @Environment(Accounts.self) private var accounts
     @Environment(Router.self) private var router
+    @Environment(GlobalPlaysStore.self) private var globalPlays
     @State private var shown: LibraryAlbum?
     @State private var tracks: [LibraryTrack] = []
     /// The server's listing with songs found online in their places, when it lists any.
@@ -22,6 +23,7 @@ struct AlbumView: View {
     @State private var more: [LibraryAlbum] = []
     @State private var highlight: String?
     @State private var onlyMine = false
+    @State private var sortByPopular = false
     @State private var online: Album?
     /// The server album the page shares, once the look-up finds one.
     @State private var shareAlbumId: String?
@@ -37,6 +39,12 @@ struct AlbumView: View {
     private var listed: [LibraryTrack] {
         if let whole, !onlyMine, !libraryOnly { return whole }
         return tracks
+    }
+
+    private var isPopularSorted: Bool { session.globalPlays && sortByPopular }
+
+    private var displayedTracks: [LibraryTrack] {
+        isPopularSorted ? globalPlays.sortedByPopularity(listed) : listed
     }
 
     /// The setting that leaves songs found online out everywhere.
@@ -66,11 +74,15 @@ struct AlbumView: View {
         .inlineTitle(shown?.title ?? online?.name ?? album.name)
         .pageArtwork(.album(album), shown.flatMap { coverId(of: $0.artwork) } ?? album.coverArt)
         .backStopsPicking()
-        .selectableSongs(state.pickables(listed), tracks: listed)
+        .selectableSongs(state.pickables(displayedTracks), tracks: displayedTracks)
         .libraryRefreshable {}
         .task(id: "\(album.id)|\(library.stamp(.library, .ratings, .finds))") { await read() }
+        .task(id: "\(album.id)|\(session.globalPlays)|\(listed.map(\.id).joined(separator: ","))") {
+            await globalPlays.hydrate(tracks: listed, scope: .album)
+        }
         .task(id: "\(shown?.id ?? "")|\(state.canShare)") { await lookUpShareAlbum() }
         .task(id: loopAlbumId) { _ = await animated.want(loopAlbumId) }
+        .onChange(of: album.id) { _, _ in sortByPopular = false }
         .onChange(of: downloads.arrived) { _, _ in
             guard !finds.isEmpty else { return }
             Task {
@@ -185,10 +197,10 @@ struct AlbumView: View {
             FactsLine(facts: fullDetails(album))
                 .padding(.top, 6)
             HStack(spacing: 8) {
-                PlayShuffle(enabled: !listed.isEmpty) {
-                    actions.play(listed, source: album.title)
+                PlayShuffle(enabled: !displayedTracks.isEmpty) {
+                    actions.play(displayedTracks, source: album.title)
                 } shuffle: {
-                    actions.play(listed, shuffled: true, source: album.title)
+                    actions.play(displayedTracks, shuffled: true, source: album.title)
                 }
                 HStack(spacing: 0) {
                     FavoriteHeart(on: state.favoriteAlbumIds.contains(album.id)) {
@@ -283,23 +295,42 @@ struct AlbumView: View {
 
     @ViewBuilder
     private func songs(_ album: LibraryAlbum) -> some View {
-        let list = listed
-        let discs = discGroups(list)
-        let numbered = hasTrackNumbers(list.map(\.trackNo))
-        ForEach(Array(discs.enumerated()), id: \.offset) { _, disc in
-            if discs.count > 1 {
-                Text("Disc \(disc.number)")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(OctoColor.textMuted)
-                    .padding(.leading, 20)
-                    .padding(.top, 16)
-                    .padding(.bottom, 4)
+        let list = displayedTracks
+        let numbered = hasTrackNumbers(listed.map(\.trackNo))
+        if session.globalPlays && listed.count > 1 {
+            HStack {
+                Spacer()
+                GlobalPlaysSortToggle(popularFirst: $sortByPopular)
             }
-            ForEach(disc.positions, id: \.self) { position in
-                let track = list[position]
-                TrackRow(track: track, lead: numbered ? .number(track.trackNo) : .artwork, subtitle: track.artist == album.artist ? "" : track.artist,
+            .padding(.horizontal, 20)
+            .padding(.bottom, 4)
+        }
+        if isPopularSorted {
+            ForEach(Array(list.enumerated()), id: \.element.id) { position, track in
+                TrackRow(track: track, lead: numbered ? .number(position + 1) : .artwork,
+                         subtitle: track.artist == album.artist ? "" : track.artist,
                          context: SongMenuContext(albumId: album.id), ownership: mixed, highlighted: track.id == highlight) {
                     actions.play(list, from: position, source: album.title)
+                }
+            }
+        } else {
+            let discs = discGroups(list)
+            ForEach(Array(discs.enumerated()), id: \.offset) { _, disc in
+                if discs.count > 1 {
+                    Text("Disc \(disc.number)")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(OctoColor.textMuted)
+                        .padding(.leading, 20)
+                        .padding(.top, 16)
+                        .padding(.bottom, 4)
+                }
+                ForEach(disc.positions, id: \.self) { position in
+                    let track = list[position]
+                    TrackRow(track: track, lead: numbered ? .number(track.trackNo) : .artwork,
+                             subtitle: track.artist == album.artist ? "" : track.artist,
+                             context: SongMenuContext(albumId: album.id), ownership: mixed, highlighted: track.id == highlight) {
+                        actions.play(list, from: position, source: album.title)
+                    }
                 }
             }
         }
@@ -329,11 +360,18 @@ private enum TopSongsKept {
 private struct OnlineAlbum: View {
     let album: Album
     @Environment(Player.self) private var player
+    @Environment(Session.self) private var session
+    @Environment(GlobalPlaysStore.self) private var globalPlays
     @Environment(\.shellAwake) private var awake
     @State private var animated = AnimatedArtStore.shared
     @State private var coverShown = false
+    @State private var sortByPopular = false
+
+    private var isPopularSorted: Bool { session.globalPlays && sortByPopular }
+    private var displayedSongs: [Song] { isPopularSorted ? globalPlays.sortedByPopularity(album.song) : album.song }
 
     var body: some View {
+        let songs = displayedSongs
         VStack(spacing: 0) {
             BadgedCover(id: album.coverArt, size: 240, radius: 10, external: album.isExternal)
                 .overlay {
@@ -346,13 +384,25 @@ private struct OnlineAlbum: View {
                 .octoShadow(0.35, radius: 10, y: 4)
             Text(album.name).font(.octoTitle).multilineTextAlignment(.center).bigTitle().padding(.top, 20)
             Text(album.byline).font(.octoBody).foregroundStyle(OctoColor.textSecondary).padding(.top, 4)
-            PlayButtons(songs: album.song).padding(.top, 14)
+            PlayButtons(songs: songs).padding(.top, 14)
         }
         .padding(.horizontal, 20)
         .padding(.top, detailTopGap)
         .padding(.bottom, 12)
-        ForEach(Array(album.song.enumerated()), id: \.offset) { position, song in
-            SongRow(song: song, list: album.song, position: position, showsCover: false, number: song.track ?? position + 1,
+        .task(id: "\(album.id)|\(session.globalPlays)|\(album.song.count)") {
+            await globalPlays.hydrate(songs: album.song, scope: .album)
+        }
+        if session.globalPlays && album.song.count > 1 {
+            HStack {
+                Spacer()
+                GlobalPlaysSortToggle(popularFirst: $sortByPopular)
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 4)
+        }
+        ForEach(Array(songs.enumerated()), id: \.element.id) { position, song in
+            SongRow(song: song, list: songs, position: position, showsCover: false,
+                    number: isPopularSorted ? position + 1 : (song.track ?? position + 1),
                     subtitle: song.byline == album.byline ? "" : song.byline, offersAdd: true, addSpace: true)
         }
     }
@@ -371,6 +421,7 @@ struct ArtistView: View {
     @Environment(Session.self) private var session
     @Environment(Downloads.self) private var downloads
     @Environment(ArtistExtrasSource.self) private var extrasSource
+    @Environment(GlobalPlaysStore.self) private var globalPlays
     @State private var artist: LibraryArtist?
     @State private var songs: [LibraryTrack] = []
     @State private var albums: [LibraryAlbum] = []
@@ -379,6 +430,8 @@ struct ArtistView: View {
     @State private var biography: String?
     @State private var similar: [(id: String, name: String, coverArt: String?, library: LibraryArtist?)] = []
     @State private var allSongs = false
+    @State private var sortByPopular = false
+    @State private var sortTopByPopular = false
     @State private var moreAbout = false
     @State private var aboutClipped = false
     @State private var read = false
@@ -411,6 +464,13 @@ struct ArtistView: View {
         .pageArtwork(.artist(id: id, name: name), artist.flatMap { coverId(of: $0.artwork) })
         .libraryRefreshable { await askAgain() }
         .task(id: "\(id)|\(library.stamp(.library, .plays))|\(order.by.id)|\(order.descending)") { await readAll() }
+        .task(id: "\(id)|\(session.globalPlays)|\(songs.map(\.id).joined(separator: ","))|\(top.map(\.id).joined(separator: ","))") {
+            await globalPlays.hydrate(tracks: songs + top, scope: .artist)
+        }
+        .onChange(of: id) { _, _ in
+            sortByPopular = false
+            sortTopByPopular = false
+        }
         .onChange(of: downloads.arrived) { _, _ in
             // A top song downloaded from here turns into a library song once its check has landed.
             Task {
@@ -497,7 +557,8 @@ struct ArtistView: View {
                 .padding(.top, 8)
             }
             if !songs.isEmpty {
-                PlayShuffle { actions.play(songs, source: artistName) } shuffle: { actions.play(songs, shuffled: true, source: artistName) }
+                let ordered = displayedSongs
+                PlayShuffle { actions.play(ordered, source: artistName) } shuffle: { actions.play(ordered, shuffled: true, source: artistName) }
                     .padding(.top, 4)
             }
         }
@@ -507,16 +568,29 @@ struct ArtistView: View {
         .padding(.bottom, 8)
     }
 
+    private var displayedSongs: [LibraryTrack] {
+        (session.globalPlays && sortByPopular) ? globalPlays.sortedByPopularity(songs) : songs
+    }
+
+    private var displayedTop: [LibraryTrack] {
+        (session.globalPlays && sortTopByPopular) ? globalPlays.sortedByPopularity(top) : top
+    }
+
     @ViewBuilder
     private var songsSection: some View {
+        let ordered = displayedSongs
         HStack {
             SectionTitle("Songs")
+            if session.globalPlays && songs.count > 1 {
+                GlobalPlaysSortToggle(popularFirst: $sortByPopular)
+                    .padding(.trailing, songs.count > 10 ? 0 : 20)
+            }
             if songs.count > 10 {
                 QuietButton(allSongs ? "Show fewer" : "See all") { allSongs.toggle() }.padding(.trailing, 10)
             }
         }
-        ForEach(Array(songs.prefix(allSongs ? songs.count : 10).enumerated()), id: \.element.id) { position, track in
-            TrackRow(track: track, subtitle: track.album) { actions.play(songs, from: position, source: artistName) }
+        ForEach(Array(ordered.prefix(allSongs ? ordered.count : 10).enumerated()), id: \.element.id) { position, track in
+            TrackRow(track: track, subtitle: track.album) { actions.play(ordered, from: position, source: artistName) }
         }
     }
 
@@ -525,12 +599,19 @@ struct ArtistView: View {
 
     @ViewBuilder
     private var topSection: some View {
-        SectionTitle("Top songs")
-        ForEach(Array(top.enumerated()), id: \.element.id) { position, track in
+        let ordered = displayedTop
+        HStack {
+            SectionTitle("Top songs")
+            if session.globalPlays && top.count > 1 {
+                GlobalPlaysSortToggle(popularFirst: $sortTopByPopular)
+                    .padding(.trailing, 20)
+            }
+        }
+        ForEach(Array(ordered.enumerated()), id: \.element.id) { position, track in
             TrackRow(track: track,
                      subtitle: rowAlbum(title: track.title, album: track.album, find: track.isFound),
                      context: SongMenuContext(artistId: artist?.id), offersAdd: offersAdd, addSpace: offersAdd) {
-                actions.play(top, from: position, source: artistName)
+                actions.play(ordered, from: position, source: artistName)
             }
         }
     }
@@ -898,24 +979,37 @@ struct ServerListPage: View {
     @Environment(Discovery.self) private var discovery
     @Environment(Player.self) private var player
     @Environment(Session.self) private var session
+    @Environment(GlobalPlaysStore.self) private var globalPlays
     @State private var page: LoadState<[Song]> = .loading
     @State private var hiddenPersonalCount = 0
+    @State private var sortByPopular = false
+
+    private var isPopularSorted: Bool { session.globalPlays && sortByPopular }
 
     var body: some View {
         let hiddenNote = hiddenPersonalSongsNote(max(playlist.octoHiddenPersonalCount, hiddenPersonalCount))
         LoadStateView(state: page, retry: { Task { await reload() } }) { songs in
+            let shown = isPopularSorted ? globalPlays.sortedByPopularity(songs) : songs
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    header(songs)
-                    if let hiddenNote, !songs.isEmpty {
+                    header(shown)
+                    if let hiddenNote, !shown.isEmpty {
                         MutedNote(hiddenNote, vertical: 10)
                     }
-                    if songs.isEmpty {
+                    if shown.isEmpty {
                         MutedNote(hiddenNote ?? "Nothing is lined up on \(playlist.name) right now.", vertical: 20)
                     }
-                    ForEach(Array(songs.enumerated()), id: \.element.id) { position, song in
-                        SongRow(song: song, list: songs, position: position, offersAdd: true, addSpace: true, tap: {
-                            play(songs, from: position)
+                    if session.globalPlays && songs.count > 1 {
+                        HStack {
+                            Spacer()
+                            GlobalPlaysSortToggle(popularFirst: $sortByPopular)
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 4)
+                    }
+                    ForEach(Array(shown.enumerated()), id: \.element.id) { position, song in
+                        SongRow(song: song, list: shown, position: position, offersAdd: true, addSpace: true, tap: {
+                            play(shown, from: position)
                         })
                     }
                     Color.clear.frame(height: 20)
@@ -925,6 +1019,11 @@ struct ServerListPage: View {
         }
         .inlineTitle(playlist.name)
         .task { if page.value == nil { await reload() } }
+        .task(id: "\(playlist.id)|\(session.globalPlays)|\(page.value?.count ?? 0)") {
+            if let songs = page.value {
+                await globalPlays.hydrate(songs: songs, scope: .list)
+            }
+        }
     }
 
     private func header(_ songs: [Song]) -> some View {
@@ -987,14 +1086,21 @@ struct PlaylistPage: View {
     @Environment(LibraryActions.self) private var actions
     @Environment(Accounts.self) private var accounts
     @Environment(OfflineDownloads.self) private var offline
+    @Environment(Session.self) private var session
+    @Environment(GlobalPlaysStore.self) private var globalPlays
     @Environment(\.dismiss) private var dismiss
     @State private var summary: PlaylistSummary?
     @State private var rows: [PlaylistTrack] = []
     @State private var phoneOnly = 0
     @State private var read = false
     @State private var editMode: EditMode = .inactive
+    @State private var sortByPopular = false
 
     private var reordering: Bool { editMode.isEditing }
+    private var isPopularSorted: Bool { session.globalPlays && sortByPopular }
+    private var displayedRows: [PlaylistTrack] {
+        isPopularSorted ? sortedByGlobalPlays(rows, descending: true) { globalPlays.count(for: $0.track) } : rows
+    }
 
     /// Whether songs can be taken out here: not from a family playlist unless the listener is known not to hear only clean songs.
     private func takesOut(_ playlist: PlaylistSummary) -> Bool { (!playlist.family || playlist.familyMayRemove) && !playlist.octoImport }
@@ -1010,10 +1116,19 @@ struct PlaylistPage: View {
                 if read, rows.isEmpty {
                     MutedNote(hiddenNote ?? "This playlist is empty. Long press any song and choose Add to playlist.", vertical: 20)
                 }
-                ForEach(Array(rows.enumerated()), id: \.element.itemId) { position, row in
-                    playlistRow(position, row, summary)
+                if session.globalPlays && rows.count > 1 && !reordering {
+                    HStack {
+                        Spacer()
+                        GlobalPlaysSortToggle(popularFirst: $sortByPopular)
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 4)
                 }
-                .onMove(perform: reordering ? { from, to in move(from, to, summary) } : nil)
+                let shown = displayedRows
+                ForEach(Array(shown.enumerated()), id: \.element.itemId) { position, row in
+                    playlistRow(position, row, summary, shown: shown)
+                }
+                .onMove(perform: reordering && !isPopularSorted ? { from, to in move(from, to, summary) } : nil)
                 Color.clear.frame(height: 20)
             }
         }
@@ -1022,11 +1137,18 @@ struct PlaylistPage: View {
         .inlineTitle(summary?.name ?? "")
         .backAction(reordering ? { editMode = .inactive } : nil)
         .backStopsPicking()
-        .selectableSongs(state.pickables(rows), tracks: rows.map(\.track), onRemove: summary.map(takesOut) == true ? { picked in
+        .selectableSongs(state.pickables(displayedRows), tracks: displayedRows.map(\.track), onRemove: summary.map(takesOut) == true ? { picked in
             guard let summary else { return }
             actions.remove(picked.compactMap { Int64($0.key) }, from: summary)
         } : nil)
         .task(id: "\(id)|\(library.stamp(.playlists, .library))") { await readPage() }
+        .task(id: "\(id)|\(session.globalPlays)|\(rows.map(\.track.id).joined(separator: ","))") {
+            await globalPlays.hydrate(tracks: rows.map(\.track), scope: .list)
+        }
+        .onChange(of: sortByPopular) { _, popular in
+            if popular { editMode = .inactive }
+        }
+        .onChange(of: id) { _, _ in sortByPopular = false }
     }
 
     private func readPage() async {
@@ -1044,7 +1166,7 @@ struct PlaylistPage: View {
 
     @ViewBuilder
     private func header(_ playlist: PlaylistSummary) -> some View {
-        let tracks = rows.map(\.track)
+        let tracks = displayedRows.map(\.track)
         let length = Int(tracks.reduce(0) { $0 + $1.durationMs } / 1_000)
         VStack(spacing: 0) {
             PlaylistCover(playlist: playlist, size: 240, radius: 10)
@@ -1058,7 +1180,7 @@ struct PlaylistPage: View {
                     .foregroundStyle(OctoColor.textMuted)
                     .lineLimit(3)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                if rows.count > 1 && !playlist.family && !playlist.octoImport { ReorderButton(editMode: $editMode) }
+                if rows.count > 1 && !playlist.family && !playlist.octoImport && !isPopularSorted { ReorderButton(editMode: $editMode) }
                 Menu {
                     KeepDownloadedToggle(tracks: tracks, playlistId: playlist.id)
                     PlaylistOptionsItems(playlist: playlist, serverOnly: tracks.contains { !$0.onPhone && !$0.isFound }) { dismiss() }
@@ -1080,7 +1202,7 @@ struct PlaylistPage: View {
         .padding(.bottom, 16)
     }
 
-    private func playlistRow(_ position: Int, _ row: PlaylistTrack, _ playlist: PlaylistSummary) -> some View {
+    private func playlistRow(_ position: Int, _ row: PlaylistTrack, _ playlist: PlaylistSummary, shown: [PlaylistTrack]) -> some View {
         TrackRow(
             track: row.track,
             context: SongMenuContext(playlistId: playlist.id, playlistItemId: takesOut(playlist) ? row.itemId : nil, selectKey: String(row.itemId)),
@@ -1090,7 +1212,7 @@ struct PlaylistPage: View {
                 actions.remove([row.itemId], from: playlist)
             }
         ) {
-            actions.play(rows.map(\.track), from: position, source: playlist.name)
+            actions.play(shown.map(\.track), from: position, source: playlist.name)
         }
     }
 

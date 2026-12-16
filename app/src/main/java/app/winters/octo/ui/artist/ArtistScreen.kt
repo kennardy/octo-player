@@ -115,6 +115,8 @@ import app.winters.octo.ui.common.HeaderControlLine
 import app.winters.octo.ui.common.LocalChoiceSheet
 import app.winters.octo.ui.common.NotInLibraryText
 import app.winters.octo.ui.common.PlayShuffleButtons
+import app.winters.octo.ui.common.HydrateGlobalPlays
+import app.winters.octo.ui.common.LocalGlobalPlays
 import app.winters.octo.ui.common.QuietButton
 import app.winters.octo.ui.common.Refreshable
 import app.winters.octo.ui.common.SectionTitle
@@ -352,6 +354,10 @@ fun ArtistScreen(
         }
     }
 
+    val globalPlays = LocalGlobalPlays.current
+    var sortSongsByPlays by rememberSaveable(id) { mutableStateOf(false) }
+    HydrateGlobalPlays(ownSongs.map { it.row } + top, scope = "artist", artist = artist?.name)
+
     Refreshable(onRefresh = vm::reloadExtras) {
         ArtistGrid(grid) {
             // The heart leads the control line; the radio, Play and Shuffle
@@ -406,10 +412,29 @@ fun ArtistScreen(
                         val more = ownSongs.size > ARTIST_SONGS
                         Row(Modifier.fillMaxWidth().padding(end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                             SectionTitle("Songs", Modifier.weight(1f))
+                            if (globalPlays.enabled && ownSongs.size > 1) {
+                                QuietButton(if (sortSongsByPlays) "Default" else "Most popular") {
+                                    sortSongsByPlays = !sortSongsByPlays
+                                }
+                            }
                             if (more) QuietButton(if (allSongs) "Show fewer" else "See all") { allSongs = !allSongs }
                         }
                         if (!allSongs) {
-                            ownSongs.take(ARTIST_SONGS).forEach { song ->
+                            val shownOwn = if (sortSongsByPlays && globalPlays.enabled) {
+                                ownSongs.sortedWith { a, b ->
+                                    val pa = globalPlays.countOf(a.row)?.takeIf { it > 0L }
+                                    val pb = globalPlays.countOf(b.row)?.takeIf { it > 0L }
+                                    when {
+                                        pa == null && pb == null -> a.row.title.compareTo(b.row.title, ignoreCase = true)
+                                        pa == null -> 1
+                                        pb == null -> -1
+                                        else -> pb.compareTo(pa)
+                                    }
+                                }
+                            } else {
+                                ownSongs
+                            }
+                            shownOwn.take(ARTIST_SONGS).forEach { song ->
                                 SongRow(song.row, subtitle = { it.album }) { vm.playSong(song) }
                             }
                         }
