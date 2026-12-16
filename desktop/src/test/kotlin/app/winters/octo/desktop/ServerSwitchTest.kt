@@ -2,6 +2,10 @@ package app.winters.octo.desktop
 
 import app.winters.octo.desktop.livelists.LiveListStore
 import app.winters.octo.desktop.nav.Page
+import app.winters.octo.desktop.player.DesktopPlayer
+import app.winters.octo.desktop.player.PlayProblem
+import app.winters.octo.desktop.player.PlayerState
+import app.winters.octo.desktop.player.QueueEntry
 import app.winters.octo.desktop.player.SilentPlayer
 import app.winters.octo.desktop.search.commandsFor
 import app.winters.octo.desktop.server.Accounts
@@ -312,5 +316,48 @@ class ServerSwitchTest {
         assertTrue("entry with active save must not be evicted", "p-saving" in app.playlistViews)
         assertFalse("oldest unsaved entry should be evicted", "p-1" in app.playlistViews)
         assertTrue("newest entry stays cached", "p-${MAX_PLAYLIST_VIEWS + 10}" in app.playlistViews)
+    }
+
+    @Test
+    fun failedSongMarkAndStaleNoticeClearWhenSameSongPlaysWithSound() {
+        val backing = SilentPlayer()
+        val states = kotlinx.coroutines.flow.MutableStateFlow(backing.state.value)
+        val fakePlayer = object : DesktopPlayer by backing {
+            override val state: kotlinx.coroutines.flow.StateFlow<PlayerState> = states
+        }
+        library(home, listOf("h1" to "Home one", "h2" to "Home two"), "Home mix")
+        val settings = SettingsStore(File(temp.root, "settings-fail.json"), 0)
+        val http = OkHttpClient()
+        val acc = Accounts(settings, FakeSecrets(), http)
+        val first = runBlocking { acc.signIn(home.address, "winters", "pw") } as SignInOutcome.Done
+        val app = AppState(settings, acc, http, scope, DesktopOs.Windows, fakePlayer, OnlineLyrics(http, home.address.toHttpUrl()), restored = first.connection, listeningRoot = temp.root)
+        waitFor { app.library?.index != null }
+
+        val songA = app.library!!.index!!.songs.first { it.id == "h1" }
+        val songB = app.library!!.index!!.songs.first { it.id == "h2" }
+        val entryA = QueueEntry(1L, songA)
+        val entryB = QueueEntry(2L, songB)
+
+        // Song A fails and playback skips to Song B: A stays marked and its notice stays visible.
+        states.value = states.value.copy(
+            current = entryB,
+            playing = true,
+            soundPlaying = true,
+            problem = PlayProblem("That song's file is damaged.", songA, "could not seek"),
+        )
+        assertEquals("That song's file is damaged.", app.failedSongs[songA.id])
+        assertEquals("Skipped ${songA.title}. That song's file is damaged.", app.notice)
+        assertEquals("could not seek", app.noticeDetail)
+
+        // Playing Song A again with audible sound clears its mark and stale failure notice.
+        states.value = states.value.copy(
+            current = entryA,
+            playing = true,
+            soundPlaying = true,
+            problem = null,
+        )
+        assertNull("failedSongs must clear once the song plays cleanly", app.failedSongs[songA.id])
+        assertNull("stale failure notice must clear once that song plays cleanly", app.notice)
+        assertNull("stale noticeDetail must clear once that song plays cleanly", app.noticeDetail)
     }
 }

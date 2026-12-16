@@ -212,3 +212,73 @@ fn garbage_is_unsupported() {
         Decoder::open(source::open(path.to_str().unwrap(), HttpOptions::default()).unwrap()).err().unwrap();
     assert_eq!(err.kind, ErrorKind::Unsupported);
 }
+
+#[cfg(feature = "opus")]
+fn shift_ogg_granules(mut bytes: Vec<u8>, delta: u64) -> Vec<u8> {
+    // Ogg uses CRC-32 with polynomial 0x04C11DB7, non-reflected, init 0, xorout 0.
+    fn ogg_crc(page: &[u8]) -> u32 {
+        let mut crc = 0u32;
+        for &b in page {
+            crc ^= (b as u32) << 24;
+            for _ in 0..8 {
+                if (crc & 0x8000_0000) != 0 {
+                    crc = (crc << 1) ^ 0x04C1_1DB7;
+                } else {
+                    crc <<= 1;
+                }
+            }
+        }
+        crc
+    }
+
+    let mut pos = 0;
+    while pos + 27 <= bytes.len() {
+        assert_eq!(&bytes[pos..pos + 4], b"OggS");
+        let nseg = bytes[pos + 26] as usize;
+        let body_len: usize = bytes[pos + 27..pos + 27 + nseg].iter().map(|&s| s as usize).sum();
+        let page_end = pos + 27 + nseg + body_len;
+        let granule = u64::from_le_bytes(bytes[pos + 6..pos + 14].try_into().unwrap());
+        if granule > 0 && granule != u64::MAX {
+            bytes[pos + 6..pos + 14].copy_from_slice(&(granule + delta).to_le_bytes());
+            bytes[pos + 22..pos + 26].copy_from_slice(&[0u8; 4]);
+            let crc = ogg_crc(&bytes[pos..page_end]);
+            bytes[pos + 22..pos + 26].copy_from_slice(&crc.to_le_bytes());
+        }
+        pos = page_end;
+    }
+    bytes
+}
+
+#[cfg(feature = "opus")]
+#[test]
+fn opus_with_nonzero_start_ts_seeks_to_zero_and_past_end() {
+    let dir = temp_dir();
+    let path = dir.join("shifted.opus");
+    let shifted = shift_ogg_granules(std::fs::read(fixture("tone-440-48k-stereo.opus")).unwrap(), 360);
+    std::fs::write(&path, shifted).unwrap();
+
+    let mut d = open(&path);
+    let mut block = Vec::new();
+    assert!(d.next_block(&mut block).unwrap());
+
+    // Seeking to 0.0 (or before start_ts) lands on the first audio frame
+    // instead of failing with ErrorKind::Decode.
+    let landed = d.seek(0.0).unwrap();
+    assert!(landed < 0.02, "expected near-zero seek landing, got {landed}");
+    assert!(d.next_block(&mut block).unwrap());
+    assert!(!block.is_empty());
+
+    let landed_small = d.seek(0.002).unwrap();
+    assert!(landed_small < 0.02, "expected near-zero seek landing, got {landed_small}");
+    assert!(d.next_block(&mut block).unwrap());
+
+    // Seeking past the real end of the stream ends cleanly (Ok(false)) rather
+    // than marking the file damaged, and a subsequent valid seek recovers.
+    let past = d.seek(10.0).unwrap();
+    assert!(past > 0.0);
+    assert!(!d.next_block(&mut block).unwrap());
+
+    let back = d.seek(0.25).unwrap();
+    assert!((back - 0.25).abs() < 0.02, "got {back}");
+    assert!(d.next_block(&mut block).unwrap());
+}

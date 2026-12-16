@@ -11,7 +11,7 @@ use symphonia::core::codecs::CodecParameters;
 use symphonia::core::codecs::audio::well_known::{CODEC_ID_AAC, CODEC_ID_OPUS};
 use symphonia::core::codecs::audio::{AudioCodecParameters, AudioDecoder, AudioDecoderOptions};
 use symphonia::core::codecs::registry::CodecRegistry;
-use symphonia::core::errors::Error as DecodeError;
+use symphonia::core::errors::{Error as DecodeError, SeekErrorKind};
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, TrackType};
 use symphonia::core::io::{MediaSource, MediaSourceStream, MediaSourceStreamOptions};
@@ -78,6 +78,9 @@ pub struct Decoder {
     // Opus from a container that times packets otherwise than Ogg: its time
     // base and the stream's pre-skip (see ogg_timed).
     opus_time: Option<(TimeBase, i64)>,
+    // Set when a seek landed past the container's end so the next read ends
+    // cleanly instead of reporting a decode failure.
+    eof: bool,
 }
 
 // A format's audio track and its decoder.
@@ -170,6 +173,7 @@ impl Decoder {
             stereo: Vec::new(),
             bad_reads: 0,
             opus_time: parts.opus_time,
+            eof: false,
         })
     }
 
@@ -181,6 +185,7 @@ impl Decoder {
         self.track_id = parts.id;
         self.time_base = parts.time_base;
         self.opus_time = parts.opus_time;
+        self.eof = false;
         self.source_channels = parts.channels;
         self.convert = if parts.sample_rate == self.info.sample_rate {
             None
@@ -216,6 +221,9 @@ impl Decoder {
     /// False at the end of the song.
     pub fn next_block(&mut self, out: &mut Vec<f32>) -> Result<bool, Failure> {
         out.clear();
+        if self.eof {
+            return Ok(false);
+        }
         loop {
             let packet = match self.format.next_packet() {
                 Ok(Some(packet)) => packet,
@@ -298,17 +306,52 @@ impl Decoder {
         if self.live {
             return Ok(self.position_secs());
         }
-        let time = Time::try_from_secs_f64(secs.max(0.0))
+        let target_secs = secs.max(0.0);
+        let time = Time::try_from_secs_f64(target_secs)
             .ok_or_else(|| Failure::new(ErrorKind::InvalidArgument, "bad seek position"))?;
-        let seeked = self
+        let track_start = self
             .format
-            .seek(SeekMode::Accurate, SeekTo::Time { time, track_id: Some(self.track_id) })
-            .map_err(|e| failure("could not seek", e))?;
+            .tracks()
+            .iter()
+            .find(|t| t.id == self.track_id)
+            .map(|t| (t.start_ts, t.time_base));
+        // Some containers (notably Ogg Opus remuxed with a non-zero initial
+        // granule) start past timestamp 0. Clamp seeks before the first frame
+        // to `start_ts` so restarting at 0.0 succeeds instead of failing with
+        // SeekErrorKind::OutOfRange.
+        let request = match track_start {
+            Some((start_ts, Some(tb)))
+                if start_ts.get() > 0 && tb.calc_timestamp(time).is_some_and(|ts| ts < start_ts) =>
+            {
+                SeekTo::Timestamp { ts: start_ts, track_id: self.track_id }
+            }
+            _ => SeekTo::Time { time, track_id: Some(self.track_id) },
+        };
+        let seeked = match self.format.seek(SeekMode::Accurate, request) {
+            Ok(seeked) => seeked,
+            Err(DecodeError::SeekError(SeekErrorKind::OutOfRange)) if target_secs > 0.0 => {
+                // Past the container's real end (for example, a server's
+                // rounded duration slightly exceeds the audio): finish cleanly
+                // instead of marking the file damaged.
+                self.decoder.reset();
+                self.skip_until = None;
+                self.eof = true;
+                let end = self
+                    .info
+                    .duration_ms
+                    .map(|ms| (ms as f64 / 1_000.0 * self.info.sample_rate as f64).round() as u64)
+                    .unwrap_or(self.position);
+                self.position = end;
+                return Ok(end as f64 / self.info.sample_rate as f64);
+            }
+            Err(e) => return Err(failure("could not seek", e)),
+        };
+        self.eof = false;
         self.decoder.reset();
         // The reader rounds the time down to a frame; round to the nearest
         // instead, never before where the reader says it can start.
         let required = self.frames_at(seeked.required_ts.get()).unwrap_or(0);
-        let nearest = (secs.max(0.0) * self.info.sample_rate as f64).round() as u64;
+        let nearest = (target_secs * self.info.sample_rate as f64).round() as u64;
         let wanted = if nearest.abs_diff(required) <= 1 { nearest.max(required) } else { required };
         self.skip_until = Some(wanted);
         self.position = wanted;

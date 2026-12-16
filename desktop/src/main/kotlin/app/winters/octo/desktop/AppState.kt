@@ -681,6 +681,8 @@ class AppState(
     // the last FAILED_SONGS_KEPT of them.
     val failedSongs = mutableStateMapOf<String, String>()
     private val failedOrder = ArrayDeque<String>()
+    private var problemNoticeSongId: String? = null
+    private var problemNoticeLine: String? = null
 
     // The engine's own words for the notice's last failure, shown on asking.
     var noticeDetail by mutableStateOf<String?>(null)
@@ -907,7 +909,8 @@ class AppState(
     }
 
     // A song that could not play says so in the one notice line, and its
-    // rows are marked, rather than it being skipped in silence.
+    // rows are marked, rather than it being skipped in silence. When that song
+    // later plays with sound, its mark and stale failure notice clear.
     private fun watchProblems() {
         scope.launch {
             player.state.map { it.problem }.distinctUntilChanged().collect { problem ->
@@ -920,14 +923,36 @@ class AppState(
                     while (failedOrder.size > FAILED_SONGS_KEPT) failedSongs.remove(failedOrder.removeFirst())
                 }
                 // A station that fails stops there; a song is skipped.
-                notice = when {
+                val line = when {
                     song == null -> problem.words
                     isRadio(song.id) -> stoppedLine(song.title, problem.words)
                     else -> skippedLine(song.title, problem.words)
                 }
+                notice = line
                 noticeDetail = problem.detail
+                problemNoticeSongId = song?.id
+                problemNoticeLine = if (song != null) line else null
                 if (song != null && problem.words == PlayFailure.Unreachable.words) askServerAfterFailure()
             }
+        }
+        scope.launch {
+            player.state
+                .map { if (it.soundPlaying) it.current?.song?.id else null }
+                .distinctUntilChanged()
+                .collect { playingId ->
+                    if (playingId == null) return@collect
+                    if (failedSongs.remove(playingId) != null) {
+                        failedOrder.remove(playingId)
+                    }
+                    if (problemNoticeSongId == playingId) {
+                        if (notice == problemNoticeLine) {
+                            notice = null
+                            noticeDetail = null
+                        }
+                        problemNoticeSongId = null
+                        problemNoticeLine = null
+                    }
+                }
         }
     }
 
@@ -1049,6 +1074,8 @@ class AppState(
             noticeDetail = null
             failedSongs.clear()
             failedOrder.clear()
+            problemNoticeSongId = null
+            problemNoticeLine = null
             playlistViews.clear()
             playlistViewOrder.clear()
             playlistSaves.clear()
@@ -1350,6 +1377,8 @@ class AppState(
             fullPlayer = false
             failedSongs.clear()
             failedOrder.clear()
+            problemNoticeSongId = null
+            problemNoticeLine = null
             playlistViews.clear()
             playlistViewOrder.clear()
             playlistSaves.clear()
