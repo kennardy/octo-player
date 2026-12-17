@@ -2,10 +2,13 @@ package app.winters.octo.desktop.pages
 
 import app.winters.octo.design.LocalReduceMotion
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -30,13 +33,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import app.winters.octo.design.ControlHeight
 import app.winters.octo.design.DesktopType
 import app.winters.octo.design.FrameSize
+import app.winters.octo.design.GlazeCapsule
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.PageSize
 import app.winters.octo.design.PageType
 import app.winters.octo.design.Space
 import app.winters.octo.design.TextAction
+import app.winters.octo.design.TitleAndActions
 import app.winters.octo.design.Txt
+import app.winters.octo.design.WholeTxt
 import app.winters.octo.design.artworkRim
 import app.winters.octo.desktop.AppState
 import app.winters.octo.desktop.artistSongs
@@ -70,7 +76,11 @@ import app.winters.octo.desktop.ui.rememberLoad
 import app.winters.octo.desktop.ui.rememberOutside
 import app.winters.octo.desktop.ui.rowHeightFor
 import app.winters.octo.desktop.ui.show
+import app.winters.octo.discovery.ARTIST_DISCOGRAPHY_BATCH_SIZE
+import app.winters.octo.discovery.ARTIST_DISCOGRAPHY_INITIAL_ONLINE_ALBUMS
 import app.winters.octo.discovery.cleanBiography
+import app.winters.octo.discovery.deduplicateArtistSongs
+import app.winters.octo.discovery.orderDiscographyAlbums
 import app.winters.octo.sort.SortList
 import app.winters.octo.sort.SortOrder
 import app.winters.octo.subsonic.Album
@@ -82,6 +92,7 @@ import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -155,6 +166,17 @@ private fun ArtistBody(app: AppState, id: String, fallbackName: String, artist: 
     val known = index?.hasArtist(id) == true
     val playAlbums = remember(artist, libraryOnly, known) { artistPlayAlbums(artist.albums, libraryOnly, known) }
     val shelfAlbums = remember(artist, libraryOnly) { shelfAlbumsOf(artist.albums, libraryOnly) }
+    val orderedAlbums = remember(artist) {
+        orderDiscographyAlbums(artist.albums, Album::isExternal, Album::releaseTypes, Album::year)
+    }
+    val libraryAlbums = remember(orderedAlbums) { orderedAlbums.filterNot { it.isExternal } }
+    val onlineAlbums = remember(orderedAlbums) { orderedAlbums.filter { it.isExternal } }
+    val hasLocal = known || libraryAlbums.isNotEmpty()
+    val hasOnline = !libraryOnly && onlineAlbums.isNotEmpty()
+    val hasBothScopes = hasLocal && hasOnline
+    var showLibraryOnly by remember(id, libraryOnly) { mutableStateOf(libraryOnly) }
+    val effectiveLibraryOnly = libraryOnly || showLibraryOnly
+    val hasPlayableDiscography = playAlbums.isNotEmpty() || (!effectiveLibraryOnly && onlineAlbums.isNotEmpty())
     // Albums by others they are on, from the library's songs, worked out
     // away from the window's thread.
     val appears by produceState(emptyList<Album>(), index, id) {
@@ -162,34 +184,81 @@ private fun ArtistBody(app: AppState, id: String, fallbackName: String, artist: 
     }
     val groups = remember(shelfAlbums, appears, known) { artistShelves(shelfAlbums, appears, own, known) }
     val scope = rememberCoroutineScope()
-    // Every song, read once the foot of the page is reached: from the
-    // library when it has been read, else album by album from the server.
-    var all by remember(id) { mutableStateOf<Load<List<Song>>?>(null) }
-    suspend fun everySong(): List<Song> = when (val ready = all) {
-        is Load.Ready -> ready.data
-        else -> index?.let { withContext(Dispatchers.Default) { librarySongsOfArtist(it, id, playAlbums) } }?.takeIf { it.isNotEmpty() } ?: app.artistSongs(id)
+    // Local library songs, read once the foot of the page is reached or Play is pressed.
+    var localState by remember(id, libraryOnly) { mutableStateOf<Load<List<Song>>?>(null) }
+    // Online discography songs streamed in batches of albums.
+    var onlineSongs by remember(id) { mutableStateOf<List<Song>>(emptyList()) }
+    var onlineLoadedCount by remember(id) { mutableStateOf(0) }
+    var onlineTargetCount by remember(id) { mutableStateOf(ARTIST_DISCOGRAPHY_INITIAL_ONLINE_ALBUMS) }
+    var onlineLoading by remember(id) { mutableStateOf(false) }
+    var onlineTriggered by remember(id) { mutableStateOf(false) }
+    var onlineFailed by remember(id) { mutableStateOf<String?>(null) }
+
+    suspend fun loadLocalSongs(): List<Song> {
+        val ready = localState as? Load.Ready
+        if (ready != null) return ready.data
+        val loaded = when {
+            !hasLocal -> emptyList()
+            index != null -> withContext(Dispatchers.Default) { librarySongsOfArtist(index, id, playAlbums) }
+                .takeIf { it.isNotEmpty() } ?: app.artistSongs(id)
+            else -> app.artistSongs(id)
+        }
+        localState = Load.Ready(loaded)
+        return loaded
     }
+
+    suspend fun loadOnlineUpTo(target: Int): List<Song> {
+        val client = app.connection?.client ?: return onlineSongs
+        val goal = minOf(target, onlineAlbums.size)
+        if (onlineLoadedCount >= goal) return onlineSongs
+        onlineLoading = true
+        onlineFailed = null
+        var acc = onlineSongs
+        var cursor = onlineLoadedCount
+        try {
+            while (cursor < goal) {
+                val end = minOf(cursor + ARTIST_DISCOGRAPHY_BATCH_SIZE, goal)
+                val slice = onlineAlbums.subList(cursor, end)
+                val fetched = coroutineScope {
+                    slice.map { album ->
+                        async { runCatching { client.album(album.id).song }.getOrDefault(emptyList()) }
+                    }.awaitAll().flatten()
+                }
+                acc = acc + fetched
+                cursor = end
+                onlineSongs = acc
+                onlineLoadedCount = cursor
+            }
+        } catch (e: SubsonicException) {
+            onlineFailed = e.userMessage()
+        } finally {
+            onlineLoading = false
+        }
+        return acc
+    }
+
     fun readAll() {
-        if (all is Load.Loading || all is Load.Ready) return
-        all = Load.Loading
-        scope.launch {
-            all = try {
-                Load.Ready(everySong())
-            } catch (e: SubsonicException) {
-                Load.Failed(e.userMessage())
+        if (localState !is Load.Loading && localState !is Load.Ready) {
+            localState = Load.Loading
+            scope.launch {
+                localState = try {
+                    Load.Ready(loadLocalSongs())
+                } catch (e: SubsonicException) {
+                    Load.Failed(e.userMessage())
+                }
             }
         }
-    }
-    fun playAll(shuffle: Boolean) {
-        scope.launch {
-            val songs = try {
-                everySong()
-            } catch (e: SubsonicException) {
-                emptyList()
-            }
-            if (songs.isEmpty()) app.notice = "Couldn't find songs by $name" else app.play(songs, shuffle = shuffle)
+        if (!effectiveLibraryOnly && onlineAlbums.isNotEmpty()) {
+            onlineTriggered = true
         }
     }
+
+    LaunchedEffect(id, onlineTriggered, onlineTargetCount, effectiveLibraryOnly) {
+        if (onlineTriggered && !effectiveLibraryOnly && onlineAlbums.isNotEmpty() && onlineLoadedCount < minOf(onlineTargetCount, onlineAlbums.size)) {
+            loadOnlineUpTo(onlineTargetCount)
+        }
+    }
+
     var topAll by remember(id) { mutableStateOf(false) }
     var topOrder by remember(id) { mutableStateOf<SortOrder?>(null) }
     var allOrder by remember(id) { mutableStateOf<SortOrder?>(null) }
@@ -199,11 +268,51 @@ private fun ArtistBody(app: AppState, id: String, fallbackName: String, artist: 
     fun jump(key: String) {
         spots[key]?.let { at -> scope.launch { if (still) list.scrollToItem(at) else list.animateScrollToItem(at) } }
     }
-    val rawSongs = (all as? Load.Ready)?.data.orEmpty()
+    val localSongs = (localState as? Load.Ready)?.data.orEmpty()
+    val playsRev = app.globalPlaysRevision
+    val rawSongs = remember(localSongs, onlineSongs, effectiveLibraryOnly, playsRev) {
+        if (effectiveLibraryOnly) {
+            localSongs
+        } else {
+            deduplicateArtistSongs(
+                localSongs + onlineSongs,
+                idOf = Song::id,
+                titleOf = Song::title,
+                durationSecOf = Song::duration,
+                isExternalOf = Song::isExternal,
+                globalPlaysOf = app::globalPlayCountOf,
+            )
+        }
+    }
     val songs = rememberSorted(app, rawSongs, allOrder) ?: rawSongs
     val sortedTop = rememberSorted(app, top, topOrder) ?: top
     HydrateGlobalPlays(app, top, scope = "artist")
     HydrateGlobalPlays(app, rawSongs, scope = "artist")
+
+    fun playAll(shuffle: Boolean) {
+        scope.launch {
+            val loaded = try {
+                val loc = loadLocalSongs()
+                if (effectiveLibraryOnly || onlineAlbums.isEmpty()) {
+                    loc
+                } else {
+                    val ext = loadOnlineUpTo(onlineTargetCount)
+                    deduplicateArtistSongs(
+                        loc + ext,
+                        idOf = Song::id,
+                        titleOf = Song::title,
+                        durationSecOf = Song::duration,
+                        isExternalOf = Song::isExternal,
+                        globalPlaysOf = app::globalPlayCountOf,
+                    )
+                }
+            } catch (e: SubsonicException) {
+                emptyList()
+            }
+            if (loaded.isEmpty()) app.notice = "Couldn't find songs by $name" else app.play(loaded, shuffle = shuffle)
+        }
+    }
+
     val songCount = playAlbums.sumOf { it.songCount }
     val allColumns = remember(app.globalPlays) {
         if (app.globalPlays) listOf(SongColumn.Number, SongColumn.Title, SongColumn.Album, SongColumn.Year, SongColumn.GlobalPlays, SongColumn.Favourite, SongColumn.Length)
@@ -223,13 +332,39 @@ private fun ArtistBody(app: AppState, id: String, fallbackName: String, artist: 
             order = allOrder,
             onSort = { allOrder = it },
             onResetSort = { allOrder = null },
+            marksAlways = !effectiveLibraryOnly && onlineAlbums.isNotEmpty(),
             empty = {
-                if (playAlbums.isNotEmpty()) when (val state = all) {
-                    is Load.Failed -> NextStep("Couldn't read their songs", state.message, "Try again" to { all = null; readAll() })
-                    is Load.Ready -> NextStep("No songs by $name", "The server lists no songs on their albums.")
+                if (hasPlayableDiscography) when {
+                    localState is Load.Failed && onlineSongs.isEmpty() -> NextStep("Couldn't read their songs", (localState as Load.Failed).message, "Try again" to { localState = null; readAll() })
+                    onlineFailed != null && songs.isEmpty() -> NextStep("Couldn't read their songs", onlineFailed, "Try again" to { onlineFailed = null; onlineTriggered = false; onlineTriggered = true })
+                    localState is Load.Ready && !onlineLoading && (effectiveLibraryOnly || onlineLoadedCount >= minOf(onlineTargetCount, onlineAlbums.size)) -> NextStep("No songs by $name", "The server lists no songs on their albums.")
                     else -> {
                         LaunchedEffect(Unit) { readAll() }
                         LoadingLine("Reading their songs")
+                    }
+                }
+            },
+            footer = {
+                if (!effectiveLibraryOnly && onlineAlbums.isNotEmpty()) {
+                    val remaining = onlineAlbums.size - onlineLoadedCount
+                    if (onlineLoading && songs.isNotEmpty()) {
+                        item(key = "all-loading-more") {
+                            LoadingLine("Loading releases ($onlineLoadedCount/${minOf(onlineTargetCount, onlineAlbums.size)})")
+                        }
+                    } else if (!onlineLoading && remaining > 0) {
+                        item(key = "all-load-more") {
+                            Box(Modifier.padding(vertical = Space.L)) {
+                                GlazeCapsule(
+                                    null,
+                                    "Load more releases ($remaining left)",
+                                    {
+                                        onlineTargetCount += ARTIST_DISCOGRAPHY_INITIAL_ONLINE_ALBUMS
+                                        onlineTriggered = true
+                                    },
+                                    height = ControlHeight.M,
+                                )
+                            }
+                        }
                     }
                 }
             },
@@ -249,13 +384,13 @@ private fun ArtistBody(app: AppState, id: String, fallbackName: String, artist: 
                                 groups.filterNot { it.outside }.forEach { shelf -> add(shelf.title to { jump("group-${shelf.key}") }) }
                                 groups.firstOrNull { it.outside }?.let { first -> add("Not in your library" to { jump("group-${first.key}") }) }
                                 if (artist.similar.isNotEmpty()) add("Similar artists" to { jump("similar-title") })
-                                if (playAlbums.isNotEmpty()) add("All songs" to { jump("all-title") })
+                                if (hasPlayableDiscography) add("All songs" to { jump("all-title") })
                             },
                         )
                     },
                     aside = artist.about?.takeIf { besideName }?.let { about -> { Biography(about, beside = true) } },
                 ) {
-                    PlayAndShuffle({ playAll(false) }, { playAll(true) }, enabled = playAlbums.isNotEmpty())
+                    PlayAndShuffle({ playAll(false) }, { playAll(true) }, enabled = hasPlayableDiscography)
                     val starred = app.isArtistStarred(id, index?.artists?.firstOrNull { it.id == id }?.starred)
                     HeaderIcon(if (starred) OctoIcons.Liked else OctoIcons.Like, if (starred) "Remove from favorites" else "Add to favorites", { app.setArtistStarred(id, !starred) })
                     HeaderIcon(OctoIcons.Radio, "Start radio", { app.startArtistRadio(id, name) })
@@ -326,7 +461,58 @@ private fun ArtistBody(app: AppState, id: String, fallbackName: String, artist: 
                 }
                 page.cards("similar", if (similarAll) artist.similar else artist.similar.take(artistColumns), artistColumns) { ArtistCard(app, it) }
             }
-            if (playAlbums.isNotEmpty()) page.item("all-title") { GroupTitle("All songs", songs.size.takeIf { it > 0 } ?: songCount.takeIf { it > 0 }) }
+            if (hasPlayableDiscography) {
+                page.item("all-title") {
+                    LaunchedEffect(id, effectiveLibraryOnly) { readAll() }
+                    val shownCount = songs.size.takeIf { it > 0 } ?: if (effectiveLibraryOnly) songCount.takeIf { it > 0 } else null
+                    val heading = @Composable {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            WholeTxt("All songs", DesktopType.section, modifier = Modifier.weight(1f, fill = false))
+                            if (shownCount != null) Txt("$shownCount", DesktopType.meta, OctoColors.TextMuted, Modifier.padding(start = Space.M))
+                            if (!effectiveLibraryOnly && onlineLoading) {
+                                Txt(
+                                    "Loading $onlineLoadedCount/${minOf(onlineTargetCount, onlineAlbums.size)}…",
+                                    DesktopType.meta,
+                                    OctoColors.TextMuted,
+                                    Modifier.padding(start = Space.M),
+                                )
+                            }
+                        }
+                    }
+                    val spaced = Modifier.fillMaxWidth().padding(top = Space.Page, bottom = Space.S)
+                    if (!hasBothScopes) {
+                        Box(spaced) { heading() }
+                    } else {
+                        TitleAndActions(
+                            if (shownCount != null) "All songs   $shownCount" else "All songs",
+                            DesktopType.section,
+                            spaced,
+                            Space.M,
+                            heading,
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(Space.Xs), verticalAlignment = Alignment.CenterVertically) {
+                                GlazeCapsule(
+                                    null,
+                                    "All",
+                                    {
+                                        showLibraryOnly = false
+                                        onlineTriggered = true
+                                    },
+                                    lit = !showLibraryOnly,
+                                    height = ControlHeight.S,
+                                )
+                                GlazeCapsule(
+                                    null,
+                                    "In library",
+                                    { showLibraryOnly = true },
+                                    lit = showLibraryOnly,
+                                    height = ControlHeight.S,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

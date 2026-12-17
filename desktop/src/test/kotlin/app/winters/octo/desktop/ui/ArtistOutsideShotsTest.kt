@@ -52,15 +52,48 @@ class ArtistOutsideShotsTest {
 
     private fun serve(server: FakeServer) {
         server.answer("ping", type = "octo")
-        server.answer("getOpenSubsonicExtensions", """"openSubsonicExtensions":[{"name":"octoAcquisitions","versions":[1]}]""", type = "octo")
+        server.answer("getOpenSubsonicExtensions", """"openSubsonicExtensions":[{"name":"octoAcquisitions","versions":[1]},{"name":"octoGlobalPlays","versions":[1]}]""", type = "octo")
         server.answer("getAlbumList2", """"albumList2":{"album":[${library.joinToString(",")}]}""")
         server.answer("getArtists", """"artists":{"index":[{"name":"C","artist":[{"id":"r1","name":"Charli xcx","albumCount":2}]}]}""")
         server.answer("getArtist", """"artist":{"id":"r1","name":"Charli xcx","albumCount":8,"album":[${(library + outside).joinToString(",")}]}""")
+        val playsByAlbum = mapOf(
+            "x-sucker" to 1_200_000_000L,
+            "x-pop2" to 185_000_000L,
+            "x-boys" to 240_000_000L,
+            "x-vroom" to 92_000_000L,
+            "x-charli" to 410_000_000L,
+            "x-hnmc" to 78_000_000L,
+        )
+        val titleByAlbum = mapOf(
+            "x-sucker" to "Boom Clap",
+            "x-pop2" to "Unlock It (Lock It)",
+            "x-boys" to "Boys",
+            "x-vroom" to "Vroom Vroom",
+            "x-charli" to "1999",
+            "x-hnmc" to "forever",
+        )
+        val nameByAlbum = mapOf(
+            "x-sucker" to "SUCKER",
+            "x-pop2" to "Pop 2",
+            "x-boys" to "Boys",
+            "x-vroom" to "Vroom Vroom",
+            "x-charli" to "Charli",
+            "x-hnmc" to "how i'm feeling now",
+        )
         server.answerBy("getAlbum") { request ->
             val id = request.url.queryParameter("id").orEmpty()
-            server.ok(""""album":{"id":"$id","name":"$id","artist":"Charli xcx","artistId":"r1","song":[${songJson("s-$id", "Song of $id", artist = "Charli xcx", album = id, albumId = id, duration = 180)}]}""")
+            val ext = id.startsWith("x-")
+            val gp = playsByAlbum[id]
+            val title = titleByAlbum[id] ?: "Song of $id"
+            val alName = nameByAlbum[id] ?: id
+            val baseSong = songJson("s-$id", title, artist = "Charli xcx", album = alName, albumId = id, duration = 180)
+            val song = baseSong.dropLast(1) + (if (ext) ""","isExternal":true""" else "") + (if (gp != null) ""","globalPlayCount":$gp""" else "") + "}"
+            server.ok(""""album":{"id":"$id","name":"$alName","artist":"Charli xcx","artistId":"r1","song":[$song]}""")
         }
-        val songs = library.indices.joinToString(",") { songJson("lib$it", "Track $it", artist = "Charli xcx", album = if (it == 0) "Brat" else "CRASH", albumId = if (it == 0) "lib-brat" else "lib-crash", duration = 190) }
+        val songs = listOf(
+            songJson("lib0", "360", artist = "Charli xcx", album = "Brat", albumId = "lib-brat", duration = 133).dropLast(1) + ""","globalPlayCount":640000000}""",
+            songJson("lib1", "Good Ones", artist = "Charli xcx", album = "CRASH", albumId = "lib-crash", duration = 136).dropLast(1) + ""","globalPlayCount":310000000}""",
+        ).joinToString(",")
         server.answerBy("search3") { request ->
             val query = request.url.queryParameter("query").orEmpty()
             val artists = """{"id":"r1","name":"Charli xcx","albumCount":2,"isExternal":false},{"id":"x-r2","name":"Charli XCX & Troye Sivan","isExternal":true},{"id":"x-r3","name":"Charlie Puth","isExternal":true},{"id":"x-r4","name":"Charli Adams","isExternal":true}"""
@@ -90,7 +123,7 @@ class ArtistOutsideShotsTest {
                 app = AppState(settings, accounts, http, CoroutineScope(SupervisorJob() + Dispatchers.Main), DesktopOs.Windows, SilentPlayer(), OnlineLyrics(http, server.address.toHttpUrl()), restored = accounts.restore(), listeningRoot = File(folder.root, "listening"))
             }
             for ((width, tag) in listOf(1440 to "wide", 1000 to "narrow")) {
-                val scene = ImageComposeScene(width, 1000, Density(1f)) {
+                val scene = ImageComposeScene(width, if (width >= 1400) 1700 else 1000, Density(1f)) {
                     CompositionLocalProvider(LocalTyping provides TypingState()) { Shell(app, null) {} }
                 }
                 fun shot(name: String, settleMs: Long = 2_500) {

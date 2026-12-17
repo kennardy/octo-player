@@ -78,12 +78,15 @@ import app.winters.octo.data.outsideMusic
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoType
+import app.winters.octo.discovery.ARTIST_DISCOGRAPHY_BATCH_SIZE
+import app.winters.octo.discovery.ARTIST_DISCOGRAPHY_INITIAL_ONLINE_ALBUMS
 import app.winters.octo.discovery.ArtistExtras
 import app.winters.octo.discovery.ArtistExtrasSource
 import app.winters.octo.discovery.DownloadState
 import app.winters.octo.discovery.Downloads
 import app.winters.octo.discovery.OnlineAlbum
 import app.winters.octo.discovery.OnlineArtist
+import app.winters.octo.discovery.deduplicateArtistSongs
 import app.winters.octo.discovery.extrasAsTheyCome
 import app.winters.octo.discovery.OwnedFinds
 import app.winters.octo.discovery.SimilarArtist
@@ -247,9 +250,56 @@ class ArtistViewModel @AssistedInject constructor(
         !prefs.libraryOnly(state.outsideMusic) && state is SessionState.SignedIn
     }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
+    // Whether the user has global "Library songs only" enabled.
+    val libraryOnlyMode: StateFlow<Boolean> =
+        combine(player.prefs, sessions.outsideMusic) { p, mode -> p.libraryOnly(mode) }
+            .distinctUntilChanged()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    // Progressive online discography state for the artist's outside releases.
+    data class OnlineDiscographyState(
+        val songs: List<TrackEntity> = emptyList(),
+        val loadedAlbums: Int = 0,
+        val totalAlbums: Int = 0,
+        val targetAlbums: Int = ARTIST_DISCOGRAPHY_INITIAL_ONLINE_ALBUMS,
+        val loading: Boolean = false,
+    )
+
+    private val onlineTarget = MutableStateFlow(ARTIST_DISCOGRAPHY_INITIAL_ONLINE_ALBUMS)
+    private val _onlineDiscography = MutableStateFlow(OnlineDiscographyState())
+    val onlineDiscography: StateFlow<OnlineDiscographyState> = _onlineDiscography
+
+    // All library tracks for this artist (capped reasonably for in-memory merge with online tracks).
+    private suspend fun allLibraryTracks(): List<TrackEntity> =
+        reads.read(PLAY_TOTAL in loader.tables, prepare = {}) {
+            val acc = ArrayList<TrackEntity>()
+            var cursor: app.winters.octo.ui.paging.RowKey? = null
+            while (acc.size < 2_000) {
+                val page = loader.after(cursor, 200)
+                if (page.isEmpty()) break
+                page.forEach { acc.add(it.row) }
+                if (page.size < 200) break
+                cursor = page.last().key
+            }
+            acc
+        }
+
+    val librarySongsAll: StateFlow<List<TrackEntity>> = db.tableChanges(loader.tables).onStart { emit(Unit) }.conflate()
+        .map { allLibraryTracks() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    fun loadMoreOnlineReleases() {
+        onlineTarget.update { it + ARTIST_DISCOGRAPHY_INITIAL_ONLINE_ALBUMS }
+    }
+
     // Plays all their songs in the order shown, or shuffled.
     fun play(shuffle: Boolean) {
         playback.playList(spec, null, shuffle, artist.value?.name)
+    }
+
+    fun playTracks(tracks: List<TrackEntity>, startIndex: Int = 0, shuffle: Boolean = false) {
+        if (tracks.isEmpty()) return
+        playback.playTracks(tracks.map { it.id }, startIndex, shuffle, artist.value?.name)
     }
 
     fun playSong(song: Keyed<TrackEntity>) {
@@ -279,6 +329,56 @@ class ArtistViewModel @AssistedInject constructor(
     }
 
     init {
+        // Stream outside albums in batches of 5 so "All songs" shows the full discography.
+        viewModelScope.launch {
+            combine(
+                extras.map { it?.outside.orEmpty().flatMap { (_, list) -> list } }.distinctUntilChanged(),
+                libraryOnlyMode,
+                onlineTarget,
+            ) { albums, libOnly, target -> Triple(albums, libOnly, target) }
+                .collectLatest { (albums, libOnly, target) ->
+                    if (libOnly || albums.isEmpty()) {
+                        _onlineDiscography.value = OnlineDiscographyState()
+                        return@collectLatest
+                    }
+                    val goal = minOf(target, albums.size)
+                    val cur = _onlineDiscography.value
+                    val startAt = if (cur.totalAlbums == albums.size && cur.loadedAlbums <= goal) cur.loadedAlbums else 0
+                    val acc = if (startAt > 0) cur.songs.toMutableList() else ArrayList<TrackEntity>()
+                    if (startAt >= goal) {
+                        _onlineDiscography.value = cur.copy(totalAlbums = albums.size, targetAlbums = target, loading = false)
+                        return@collectLatest
+                    }
+                    _onlineDiscography.value = OnlineDiscographyState(
+                        songs = acc.toList(),
+                        loadedAlbums = startAt,
+                        totalAlbums = albums.size,
+                        targetAlbums = target,
+                        loading = true,
+                    )
+                    var cursor = startAt
+                    while (cursor < goal) {
+                        val end = minOf(cursor + ARTIST_DISCOGRAPHY_BATCH_SIZE, goal)
+                        val batchIds = albums.subList(cursor, end).map { it.id }
+                        val chunk = try {
+                            extrasSource.albumSongs(batchIds)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            emptyList()
+                        }
+                        acc.addAll(chunk)
+                        cursor = end
+                        _onlineDiscography.value = OnlineDiscographyState(
+                            songs = acc.toList(),
+                            loadedAlbums = cursor,
+                            totalAlbums = albums.size,
+                            targetAlbums = target,
+                            loading = cursor < goal,
+                        )
+                    }
+                }
+        }
         // A top song downloaded from here turns into a library song once
         // its check has landed.
         viewModelScope.launch {
@@ -331,32 +431,77 @@ fun ArtistScreen(
     val similar = extras?.similar.orEmpty()
     val outside = extras?.outside.orEmpty()
     val ownSongs by vm.songs.collectAsStateWithLifecycle()
+    val libraryAllSongs by vm.librarySongsAll.collectAsStateWithLifecycle()
+    val libraryOnlyMode by vm.libraryOnlyMode.collectAsStateWithLifecycle()
+    val onlineDiscography by vm.onlineDiscography.collectAsStateWithLifecycle()
     val radio by vm.radio.collectAsStateWithLifecycle()
     val discoveryRadioAvailable by vm.discoveryRadioAvailable.collectAsStateWithLifecycle()
     val sheet = LocalChoiceSheet.current
     var allSongs by rememberSaveable { mutableStateOf(false) }
+    var showLibraryOnly by rememberSaveable(id) { mutableStateOf(false) }
+    val hasOutsideAlbums = !libraryOnlyMode && outside.any { (_, list) -> list.isNotEmpty() }
+    val hasBothScopes = ownSongs.isNotEmpty() && hasOutsideAlbums
+    val effectiveLibraryOnly = libraryOnlyMode || showLibraryOnly || !hasOutsideAlbums
+
+    val globalPlays = LocalGlobalPlays.current
+    var sortSongsByPlays by rememberSaveable(id) { mutableStateOf(false) }
+
+    val mergedDiscography = remember(libraryAllSongs, onlineDiscography.songs, effectiveLibraryOnly, globalPlays) {
+        if (effectiveLibraryOnly) {
+            emptyList()
+        } else {
+            deduplicateArtistSongs(
+                libraryAllSongs + onlineDiscography.songs,
+                idOf = TrackEntity::id,
+                titleOf = TrackEntity::title,
+                durationSecOf = { (it.durationMs / 1000L).toInt() },
+                isExternalOf = { isFind(it.id) },
+                globalPlaysOf = { globalPlays.countOf(it) },
+            )
+        }
+    }
+    val orderedDiscography = remember(mergedDiscography, sortSongsByPlays, globalPlays) {
+        if (sortSongsByPlays && globalPlays.enabled) {
+            mergedDiscography.sortedWith { a, b ->
+                val pa = globalPlays.countOf(a)?.takeIf { it > 0L }
+                val pb = globalPlays.countOf(b)?.takeIf { it > 0L }
+                when {
+                    pa == null && pb == null -> a.title.compareTo(b.title, ignoreCase = true)
+                    pa == null -> 1
+                    pb == null -> -1
+                    else -> pb.compareTo(pa)
+                }
+            }
+        } else {
+            mergedDiscography
+        }
+    }
+    val hasAnySongs = ownSongs.isNotEmpty() || orderedDiscography.isNotEmpty() || (!effectiveLibraryOnly && onlineDiscography.loading)
+
     PageArtwork(ArtistRoute(id), artist?.artwork)
     val grid = rememberLazyGridState()
     val everySong = vm.pages.pages.collectAsLazyPagingItems()
     // With "See all" on, every song is a line of its own after the songs'
     // title line.
-    val pagedSongs = if (allSongs && ownSongs.isNotEmpty()) everySong.itemCount else 0
-    val songsStart = listOf(artist != null, ownSongs.isNotEmpty()).count { it }
+    val pagedSongs = if (effectiveLibraryOnly && allSongs && ownSongs.isNotEmpty()) everySong.itemCount else 0
+    val songsStart = listOf(artist != null, hasAnySongs).count { it }
     // A new order scrolls back to the albums' own line, below the header,
     // the songs and any top songs.
     val above = songsStart + pagedSongs + (if (top.isNotEmpty()) 1 else 0)
     sortedAlbums?.let { TopOnNewOrder(it.order, grid, top = above) }
     // The first song line in view tells the list where to read again from.
-    LaunchedEffect(grid, everySong, allSongs, songsStart) {
+    LaunchedEffect(grid, everySong, allSongs, songsStart, effectiveLibraryOnly) {
         snapshotFlow { grid.firstVisibleItemIndex }.distinctUntilChanged().collect { index ->
             val at = index - songsStart
-            vm.pages.visible(if (allSongs && at in 0 until everySong.itemCount) everySong.peek(at)?.key else null)
+            vm.pages.visible(if (effectiveLibraryOnly && allSongs && at in 0 until everySong.itemCount) everySong.peek(at)?.key else null)
         }
     }
 
-    val globalPlays = LocalGlobalPlays.current
-    var sortSongsByPlays by rememberSaveable(id) { mutableStateOf(false) }
-    HydrateGlobalPlays(ownSongs.map { it.row } + top, scope = "artist", artist = artist?.name)
+    HydrateGlobalPlays(
+        (if (effectiveLibraryOnly) ownSongs.map { it.row } else orderedDiscography) + top,
+        scope = "artist",
+        artist = artist?.name,
+    )
 
     Refreshable(onRefresh = vm::reloadExtras) {
         ArtistGrid(grid) {
@@ -372,8 +517,8 @@ fun ArtistScreen(
                         a.name,
                         factsLine(listOf(albums(a.albumCount), songs(a.songCount))),
                         control = { FavouriteHeart(FavouriteKind.Artist, id) },
-                        actions = if (ownSongs.isEmpty()) null else ({
-                            if (radio) {
+                        actions = if (!hasAnySongs) null else ({
+                            if (radio && ownSongs.isNotEmpty()) {
                                 HeaderButton(
                                     OctoIcons.Radio,
                                     "Radio",
@@ -399,48 +544,87 @@ fun ArtistScreen(
                                     modifier = Modifier.choiceAnchor(sheet),
                                 )
                             }
-                            PlayShuffleButtons({ vm.play(shuffle = false) }, { vm.play(shuffle = true) })
+                            PlayShuffleButtons(
+                                {
+                                    if (!effectiveLibraryOnly && orderedDiscography.isNotEmpty()) vm.playTracks(orderedDiscography, 0, shuffle = false)
+                                    else vm.play(shuffle = false)
+                                },
+                                {
+                                    if (!effectiveLibraryOnly && orderedDiscography.isNotEmpty()) vm.playTracks(orderedDiscography, 0, shuffle = true)
+                                    else vm.play(shuffle = true)
+                                },
+                            )
                         }),
                     )
                 }
             }
-            if (ownSongs.isNotEmpty()) {
+            if (hasAnySongs) {
                 // With every song shown, the rows follow the title at once,
                 // as the first few do.
+                val activeCount = if (effectiveLibraryOnly) ownSongs.size else orderedDiscography.size
+                val more = activeCount > ARTIST_SONGS
                 wide("songs", gap = !allSongs) {
                     Column {
-                        val more = ownSongs.size > ARTIST_SONGS
                         Row(Modifier.fillMaxWidth().padding(end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            SectionTitle("Songs", Modifier.weight(1f))
-                            if (globalPlays.enabled && ownSongs.size > 1) {
-                                QuietButton(if (sortSongsByPlays) "Default" else "Most popular") {
+                            val titleText = if (!effectiveLibraryOnly && onlineDiscography.loading) {
+                                "All songs (${onlineDiscography.loadedAlbums}/${minOf(onlineDiscography.targetAlbums, onlineDiscography.totalAlbums)})"
+                            } else {
+                                "All songs"
+                            }
+                            SectionTitle(titleText, Modifier.weight(1f))
+                            if (hasBothScopes) {
+                                QuietButton(if (showLibraryOnly) "All" else "In library") {
+                                    showLibraryOnly = !showLibraryOnly
+                                }
+                            }
+                            if (globalPlays.enabled && activeCount > 1) {
+                                QuietButton(if (sortSongsByPlays) "Default" else "Popular") {
                                     sortSongsByPlays = !sortSongsByPlays
                                 }
                             }
                             if (more) QuietButton(if (allSongs) "Show fewer" else "See all") { allSongs = !allSongs }
                         }
-                        if (!allSongs) {
-                            val shownOwn = if (sortSongsByPlays && globalPlays.enabled) {
-                                ownSongs.sortedWith { a, b ->
-                                    val pa = globalPlays.countOf(a.row)?.takeIf { it > 0L }
-                                    val pb = globalPlays.countOf(b.row)?.takeIf { it > 0L }
-                                    when {
-                                        pa == null && pb == null -> a.row.title.compareTo(b.row.title, ignoreCase = true)
-                                        pa == null -> 1
-                                        pb == null -> -1
-                                        else -> pb.compareTo(pa)
+                        if (effectiveLibraryOnly) {
+                            if (!allSongs) {
+                                val shownOwn = if (sortSongsByPlays && globalPlays.enabled) {
+                                    ownSongs.sortedWith { a, b ->
+                                        val pa = globalPlays.countOf(a.row)?.takeIf { it > 0L }
+                                        val pb = globalPlays.countOf(b.row)?.takeIf { it > 0L }
+                                        when {
+                                            pa == null && pb == null -> a.row.title.compareTo(b.row.title, ignoreCase = true)
+                                            pa == null -> 1
+                                            pb == null -> -1
+                                            else -> pb.compareTo(pa)
+                                        }
                                     }
+                                } else {
+                                    ownSongs
                                 }
-                            } else {
-                                ownSongs
+                                shownOwn.take(ARTIST_SONGS).forEach { song ->
+                                    SongRow(song.row, subtitle = { it.album }) { vm.playSong(song) }
+                                }
                             }
-                            shownOwn.take(ARTIST_SONGS).forEach { song ->
-                                SongRow(song.row, subtitle = { it.album }) { vm.playSong(song) }
+                        } else {
+                            val shown = if (allSongs) orderedDiscography else orderedDiscography.take(ARTIST_SONGS)
+                            val offerAddAll = orderedDiscography.any { isFind(it.id) }
+                            shown.forEachIndexed { index, track ->
+                                SongRow(
+                                    track,
+                                    subtitle = ::rowAlbum,
+                                    menuContext = SongMenuContext(artistId = id),
+                                    offerAdd = offerAddAll,
+                                ) { vm.playTracks(orderedDiscography, index, shuffle = false) }
+                            }
+                            val remaining = onlineDiscography.totalAlbums - onlineDiscography.loadedAlbums
+                            if (allSongs && !onlineDiscography.loading && remaining > 0) {
+                                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
+                                    QuietButton("Load more releases ($remaining left)") { vm.loadMoreOnlineReleases() }
+                                }
                             }
                         }
                     }
                 }
-                if (allSongs) {
+                if (effectiveLibraryOnly && allSongs) {
                     items(
                         count = everySong.itemCount,
                         key = { at -> everySong.peek(at)?.key?.token?.let { "song:$it" } ?: "song-at:$at" },

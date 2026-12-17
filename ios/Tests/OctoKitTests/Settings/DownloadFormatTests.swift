@@ -57,8 +57,12 @@ import Testing
     /// Opus stays Opus on every phone: without the system's Opus the Ogg Opus is kept, never AAC.
     @Test func anOpusDownloadIsKeptAsOggOpusWhereTheSystemCannotPlayItsCaf() {
         // A first Ogg page: its 26-byte header, one segment of 19 bytes, then the OpusHead packet.
-        let head = [UInt8]("OggS".utf8) + [0, 2] + [UInt8](repeating: 0, count: 20) + [1, 19] + [UInt8]("OpusHead".utf8)
-            + [1, 2, 0x38, 0x01, 0x80, 0xBB, 0, 0, 0, 0, 0]
+        var head: [UInt8] = Array("OggS".utf8)
+        head.append(contentsOf: [0, 2])
+        head.append(contentsOf: repeatElement(UInt8(0), count: 20))
+        head.append(contentsOf: [1, 19])
+        head.append(contentsOf: "OpusHead".utf8)
+        head.append(contentsOf: [1, 2, 0x38, 0x01, 0x80, 0xBB, 0, 0, 0, 0, 0])
         let inCaf = downloadArrival(head: head, answeredType: "audio/ogg", listed: "audio/flac", askedSmaller: true, asked: .opus)
         #expect(inCaf.rewrap == .caf)
         let kept = downloadArrival(head: head, answeredType: "audio/ogg", listed: "audio/flac", askedSmaller: true, asked: .opus,

@@ -420,10 +420,16 @@ struct ArtistView: View {
     @Environment(LibraryActions.self) private var actions
     @Environment(Session.self) private var session
     @Environment(Downloads.self) private var downloads
+    @Environment(Discovery.self) private var discovery
     @Environment(ArtistExtrasSource.self) private var extrasSource
     @Environment(GlobalPlaysStore.self) private var globalPlays
     @State private var artist: LibraryArtist?
     @State private var songs: [LibraryTrack] = []
+    @State private var onlineSongs: [LibraryTrack] = []
+    @State private var onlineLoadedAlbums = 0
+    @State private var onlineTargetAlbums = ArtistDiscographyConfig.initialOnlineAlbums
+    @State private var onlineLoading = false
+    @State private var showLibraryOnly = false
     @State private var albums: [LibraryAlbum] = []
     @State private var top: [LibraryTrack] = []
     @State private var offersAdd = false
@@ -448,7 +454,7 @@ struct ArtistView: View {
         ScrollViewReader { proxy in
             LibraryList {
                 header
-                if !songs.isEmpty { songsSection }
+                if !activeSongs.isEmpty || (!effectiveLibraryOnly && onlineLoading) { songsSection }
                 if !top.isEmpty { topSection }
                 shelves
                 outsideShelves
@@ -464,12 +470,20 @@ struct ArtistView: View {
         .pageArtwork(.artist(id: id, name: name), artist.flatMap { coverId(of: $0.artwork) })
         .libraryRefreshable { await askAgain() }
         .task(id: "\(id)|\(library.stamp(.library, .plays))|\(order.by.id)|\(order.descending)") { await readAll() }
-        .task(id: "\(id)|\(session.globalPlays)|\(songs.map(\.id).joined(separator: ","))|\(top.map(\.id).joined(separator: ","))") {
-            await globalPlays.hydrate(tracks: songs + top, scope: .artist)
+        .task(id: "\(id)|\(session.globalPlays)|\(activeSongs.map(\.id).joined(separator: ","))|\(top.map(\.id).joined(separator: ","))") {
+            await globalPlays.hydrate(tracks: activeSongs + top, scope: .artist)
+        }
+        .task(id: "\(id)|\(outsideAlbums.map(\.id).joined(separator: ","))|\(onlineTargetAlbums)|\(effectiveLibraryOnly)") {
+            await loadOnlineDiscography()
         }
         .onChange(of: id) { _, _ in
             sortByPopular = false
             sortTopByPopular = false
+            showLibraryOnly = false
+            onlineSongs = []
+            onlineLoadedAlbums = 0
+            onlineTargetAlbums = ArtistDiscographyConfig.initialOnlineAlbums
+            onlineLoading = false
         }
         .onChange(of: downloads.arrived) { _, _ in
             // A top song downloaded from here turns into a library song once its check has landed.
@@ -556,7 +570,7 @@ struct ArtistView: View {
                 }
                 .padding(.top, 8)
             }
-            if !songs.isEmpty {
+            if !activeSongs.isEmpty {
                 let ordered = displayedSongs
                 PlayShuffle { actions.play(ordered, source: artistName) } shuffle: { actions.play(ordered, shuffled: true, source: artistName) }
                     .padding(.top, 4)
@@ -568,29 +582,118 @@ struct ArtistView: View {
         .padding(.bottom, 8)
     }
 
+    private var globalLibraryOnly: Bool {
+        AppSettings.shared.player.libraryOnly(session.outsideMusic)
+    }
+
+    private var outsideAlbums: [OnlineAlbum] {
+        guard !globalLibraryOnly, let outside else { return [] }
+        return outside.shelves.flatMap(\.items)
+    }
+
+    private var hasBothScopes: Bool {
+        !songs.isEmpty && !outsideAlbums.isEmpty
+    }
+
+    private var effectiveLibraryOnly: Bool {
+        globalLibraryOnly || showLibraryOnly || outsideAlbums.isEmpty
+    }
+
+    private var activeSongs: [LibraryTrack] {
+        if effectiveLibraryOnly { return songs }
+        return deduplicateArtistSongs(
+            songs + onlineSongs,
+            idOf: \.id,
+            titleOf: \.title,
+            durationSecOf: { Int($0.durationMs / 1_000) },
+            isExternalOf: \.isFound,
+            globalPlaysOf: { globalPlays.countOf($0) }
+        )
+    }
+
     private var displayedSongs: [LibraryTrack] {
-        (session.globalPlays && sortByPopular) ? globalPlays.sortedByPopularity(songs) : songs
+        let base = activeSongs
+        return (session.globalPlays && sortByPopular) ? globalPlays.sortedByPopularity(base) : base
     }
 
     private var displayedTop: [LibraryTrack] {
         (session.globalPlays && sortTopByPopular) ? globalPlays.sortedByPopularity(top) : top
     }
 
+    private func loadOnlineDiscography() async {
+        let albumsList = outsideAlbums
+        if effectiveLibraryOnly || albumsList.isEmpty {
+            onlineLoading = false
+            return
+        }
+        let goal = min(onlineTargetAlbums, albumsList.count)
+        if onlineLoadedAlbums >= goal {
+            onlineLoading = false
+            return
+        }
+        onlineLoading = true
+        defer { onlineLoading = false }
+        var acc = onlineSongs
+        var cursor = onlineLoadedAlbums
+        while cursor < goal {
+            if Task.isCancelled { return }
+            let end = min(cursor + ArtistDiscographyConfig.batchSize, goal)
+            let batchIds = albumsList[cursor..<end].map(\.id)
+            let fetched: [LibraryTrack] = await withTaskGroup(of: [LibraryTrack].self) { group in
+                for albumId in batchIds {
+                    group.addTask {
+                        (try? await discovery.album(albumId)?.songs) ?? []
+                    }
+                }
+                var out: [LibraryTrack] = []
+                for await part in group { out.append(contentsOf: part) }
+                return out
+            }
+            if Task.isCancelled { return }
+            acc.append(contentsOf: fetched)
+            cursor = end
+            onlineSongs = acc
+            onlineLoadedAlbums = cursor
+        }
+    }
+
     @ViewBuilder
     private var songsSection: some View {
         let ordered = displayedSongs
+        let offerAddAll = ordered.contains(where: \.isFound)
         HStack {
-            SectionTitle("Songs")
-            if session.globalPlays && songs.count > 1 {
-                GlobalPlaysSortToggle(popularFirst: $sortByPopular)
-                    .padding(.trailing, songs.count > 10 ? 0 : 20)
+            SectionTitle(onlineLoading && !effectiveLibraryOnly ? "All songs (\(onlineLoadedAlbums)/\(min(onlineTargetAlbums, outsideAlbums.count)))" : "All songs")
+            if hasBothScopes {
+                QuietButton(showLibraryOnly ? "All" : "In library") {
+                    showLibraryOnly.toggle()
+                }
             }
-            if songs.count > 10 {
+            if session.globalPlays && ordered.count > 1 {
+                GlobalPlaysSortToggle(popularFirst: $sortByPopular)
+                    .padding(.trailing, ordered.count > 10 ? 0 : 20)
+            }
+            if ordered.count > 10 {
                 QuietButton(allSongs ? "Show fewer" : "See all") { allSongs.toggle() }.padding(.trailing, 10)
             }
         }
         ForEach(Array(ordered.prefix(allSongs ? ordered.count : 10).enumerated()), id: \.element.id) { position, track in
-            TrackRow(track: track, subtitle: track.album) { actions.play(ordered, from: position, source: artistName) }
+            TrackRow(
+                track: track,
+                subtitle: rowAlbum(title: track.title, album: track.album, find: track.isFound),
+                context: SongMenuContext(artistId: artist?.id),
+                offersAdd: offerAddAll,
+                addSpace: offerAddAll
+            ) { actions.play(ordered, from: position, source: artistName) }
+        }
+        let remaining = outsideAlbums.count - onlineLoadedAlbums
+        if allSongs && !effectiveLibraryOnly && !onlineLoading && remaining > 0 {
+            HStack {
+                QuietButton("Load more releases (\(remaining) left)") {
+                    onlineTargetAlbums += ArtistDiscographyConfig.initialOnlineAlbums
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 10)
         }
     }
 

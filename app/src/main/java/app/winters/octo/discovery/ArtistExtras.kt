@@ -22,6 +22,7 @@ import app.winters.octo.subsonic.SubsonicClient
 import app.winters.octo.subsonic.SubsonicException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.transformLatest
@@ -205,6 +206,20 @@ class ArtistExtrasSource @Inject constructor(
             val serverId = serverArtistId(client, sourceId, artist) ?: return@answer null
             answerOf { client.artist(serverId) }?.let { outsideAlbumShelves(it.album, sourceId) }
         }
+    }
+
+    // Fetches tracks for a batch of outside albums in parallel and resolves them
+    // to library rows (when owned) or playable online find rows.
+    suspend fun albumSongs(albumIds: List<String>): List<TrackEntity> {
+        if (albumIds.isEmpty()) return emptyList()
+        val client = (sessions.state.value as? SessionState.SignedIn)?.session?.client ?: return emptyList()
+        val fetched = coroutineScope {
+            albumIds.map { albumId ->
+                async { answerOf { client.album(albumId) }?.song.orEmpty() }
+            }.awaitAll().flatten()
+        }
+        if (fetched.isEmpty()) return emptyList()
+        return discovery.resolveFromServer(fetched)
     }
 
     // The releases outside the library kept from the last answer for this
