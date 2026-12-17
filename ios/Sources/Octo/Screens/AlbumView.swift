@@ -586,7 +586,7 @@ struct ArtistView: View {
         AppSettings.shared.player.libraryOnly(session.outsideMusic)
     }
 
-    private var outsideAlbums: [OnlineAlbum] {
+    private var outsideAlbums: [OctoKit.OnlineAlbum] {
         guard !globalLibraryOnly, let outside else { return [] }
         return outside.shelves.flatMap(\.items)
     }
@@ -607,7 +607,7 @@ struct ArtistView: View {
             titleOf: \.title,
             durationSecOf: { Int($0.durationMs / 1_000) },
             isExternalOf: \.isFound,
-            globalPlaysOf: { globalPlays.countOf($0) }
+            globalPlaysOf: { globalPlays.count(for: $0) }
         )
     }
 

@@ -192,13 +192,6 @@ struct AlbumsView: View {
 
     private let columns = [GridItem(.adaptive(minimum: 150), spacing: 14)]
 
-    private var displayedSongs: [LibraryTrack]? {
-        guard let songs else { return nil }
-        let order = state.order(.liked)
-        guard order.by == .song(.mostPopular) else { return songs }
-        return sortedByGlobalPlays(songs, descending: order.descending) { globalPlays.count(for: $0) }
-    }
-
     var body: some View {
         let order = state.order(.albums)
         ScrollViewReader { proxy in
