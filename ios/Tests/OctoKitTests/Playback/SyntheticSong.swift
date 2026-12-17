@@ -163,9 +163,12 @@ enum AutomixCases {
     /// 100 BPM (2.4 s bars from 0), its pad at each level from each time on: `steps` are
     /// (fromMs, padDb), the first from 0, the last to lengthMs.
     private static func levels(_ lengthMs: Double, _ steps: Double...) -> [SongLayer] {
-        stride(from: 0, to: steps.count, by: 2).flatMap { i in
-            steady(steps[i], i + 2 < steps.count ? steps[i + 2] : lengthMs, 100, 0, padDb: steps[i + 1])
+        var result: [SongLayer] = []
+        for i in stride(from: 0, to: steps.count, by: 2) {
+            let endMs: Double = i + 2 < steps.count ? steps[i + 2] : lengthMs
+            result.append(contentsOf: steady(steps[i], endMs, 100, 0, padDb: steps[i + 1]))
         }
+        return result
     }
 
     /// A steady beat whose first 10 s are 8 dB under the rest: a quiet start that is still clearly

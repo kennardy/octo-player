@@ -88,9 +88,10 @@ import Testing
     }
 
     @Test func theSameLibraryAlwaysGivesTheSameShelves() {
-        let albums = (1...40).map { i in
-            album("a\(i)", songs: 10, played: i % 11, plays: Int64(i % 7), daysAgo: i % 11 == 0 ? nil : Int64(i) * 13,
-                  addedDaysAgo: (Int64(i) * 3) % 17)
+        let albums: [AlbumListening] = (1...40).map { i in
+            let daysAgo: Int64? = i % 11 == 0 ? nil : Int64(i) * 13
+            let addedDaysAgo: Int64 = (Int64(i) * 3) % 17
+            return album("a\(i)", songs: 10, played: i % 11, plays: Int64(i % 7), daysAgo: daysAgo, addedDaysAgo: addedDaysAgo)
         }
         let first = rediscovery(albums, of: { $0 }, now: now, limit: 12)
         for _ in 0..<3 { #expect(rediscovery(albums.shuffled(), of: { $0 }, now: now, limit: 12) == first) }

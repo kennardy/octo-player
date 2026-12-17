@@ -121,7 +121,13 @@ private final class Picture {
         let cb = contrast(b)
         let gray = 0.299 * cr + 0.587 * cg + 0.114 * cb
         let expected = [cr, cg, cb].map { gray + 1.8 * ($0 - gray) }
-        let actual = (0...2).map { row in matrix[row * 5] * r + matrix[row * 5 + 1] * g + matrix[row * 5 + 2] * b + matrix[row * 5 + 4] }
+        let actual: [Float] = (0...2).map { row in
+            let base = row * 5
+            let mr = matrix[base] * r
+            let mg = matrix[base + 1] * g
+            let mb = matrix[base + 2] * b
+            return mr + mg + mb + matrix[base + 4]
+        }
         for (e, a) in zip(expected, actual) { #expect(washNear(e, a, 0.01)) }
         #expect(Array(matrix.dropFirst(15)) == [0, 0, 0, 1, 0])
     }

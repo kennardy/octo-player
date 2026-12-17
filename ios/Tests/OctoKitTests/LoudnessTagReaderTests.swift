@@ -83,9 +83,17 @@ import Testing
 
     @Test func readsTheVorbisCommentsOfAFlacFile() throws {
         let comments = vorbisBlock(["TITLE=A title", "REPLAYGAIN_ALBUM_GAIN=-8,25 dB", "replaygain_album_peak=1,02"])
-        let file = Array("fLaC".utf8) + [0x00] + be(34, 3) + [UInt8](repeating: 0, count: 34)
-            + [0x06] + be(2_000, 3) + [UInt8](repeating: 0xCD, count: 2_000)
-            + [0x84] + be(comments.count, 3) + comments + [0xFF, 0xF8]
+        var file: [UInt8] = Array("fLaC".utf8)
+        file.append(0x00)
+        file.append(contentsOf: be(34, 3))
+        file.append(contentsOf: repeatElement(UInt8(0), count: 34))
+        file.append(0x06)
+        file.append(contentsOf: be(2_000, 3))
+        file.append(contentsOf: repeatElement(UInt8(0xCD), count: 2_000))
+        file.append(0x84)
+        file.append(contentsOf: be(comments.count, 3))
+        file.append(contentsOf: comments)
+        file.append(contentsOf: [0xFF, 0xF8])
         let info = try #require(read(file))
         #expect(abs(info.albumGain! + 8.25) < 1e-4)
         #expect(abs(info.albumPeak! - 1.02) < 1e-4)
@@ -101,8 +109,16 @@ import Testing
             }
             lacing.append(UInt8(left))
         }
-        return Array("OggS".utf8) + [0, continued ? 1 : 0] + be(0, 8) + le(serial, 4) + le(sequence, 4) + be(0, 4)
-            + [UInt8(lacing.count)] + lacing + packets.flatMap { $0 }
+        var out: [UInt8] = Array("OggS".utf8)
+        out.append(contentsOf: [0, continued ? 1 : 0])
+        out.append(contentsOf: be(0, 8))
+        out.append(contentsOf: le(serial, 4))
+        out.append(contentsOf: le(sequence, 4))
+        out.append(contentsOf: be(0, 4))
+        out.append(UInt8(lacing.count))
+        out.append(contentsOf: lacing)
+        for p in packets { out.append(contentsOf: p) }
+        return out
     }
 
     @Test func readsTheOpusTagsOfAnOggFile() throws {
@@ -120,7 +136,14 @@ import Testing
         // The comment packet is split: 510 bytes on one page, the rest on the next.
         let first = Array(comments[0..<510])
         let rest = Array(comments[510...])
-        let page2 = Array("OggS".utf8) + [0, 0] + be(0, 8) + le(9, 4) + le(1, 4) + be(0, 4) + [2, 255, 255] + first
+        var page2: [UInt8] = Array("OggS".utf8)
+        page2.append(contentsOf: [0, 0])
+        page2.append(contentsOf: be(0, 8))
+        page2.append(contentsOf: le(9, 4))
+        page2.append(contentsOf: le(1, 4))
+        page2.append(contentsOf: be(0, 4))
+        page2.append(contentsOf: [2, 255, 255])
+        page2.append(contentsOf: first)
         let file = oggPage([head], serial: 9, sequence: 0) + page2 + oggPage([rest], serial: 9, sequence: 2, continued: true)
         let info = try #require(read(file))
         #expect(abs(info.trackGain! - 2.1) < 1e-4)
@@ -137,10 +160,15 @@ import Testing
 
     @Test func readsMp4FreeFormTagsWhereverTheMovieBoxIs() throws {
         let title = box("data", [0, 0, 0, 1, 0, 0, 0, 0] + Array("A title".utf8))
-        let list = box("ilst", be(title.count + 8, 4) + [0xA9] + Array("nam".utf8) + title
-            + box("covr", box("data", [0, 0, 0, 13, 0, 0, 0, 0] + [UInt8](repeating: 0xEE, count: 4_000)))
-            + freeForm("com.apple.iTunes", "replaygain_track_gain", "+1.20 dB")
-            + freeForm("com.example.other", "replaygain_album_gain", "-9 dB"))
+        var ilstBody: [UInt8] = be(title.count + 8, 4)
+        ilstBody.append(0xA9)
+        ilstBody.append(contentsOf: "nam".utf8)
+        ilstBody.append(contentsOf: title)
+        let covrPayload: [UInt8] = [0, 0, 0, 13, 0, 0, 0, 0] + [UInt8](repeating: 0xEE, count: 4_000)
+        ilstBody.append(contentsOf: box("covr", box("data", covrPayload)))
+        ilstBody.append(contentsOf: freeForm("com.apple.iTunes", "replaygain_track_gain", "+1.20 dB"))
+        ilstBody.append(contentsOf: freeForm("com.example.other", "replaygain_album_gain", "-9 dB"))
+        let list = box("ilst", ilstBody)
         let meta = box("meta", [0, 0, 0, 0] + box("hdlr", [UInt8](repeating: 0, count: 25)) + list)
         let moov = box("moov", box("mvhd", [UInt8](repeating: 0, count: 100)) + box("udta", meta))
         let ftyp = box("ftyp", Array("M4A ".utf8) + be(0, 4))

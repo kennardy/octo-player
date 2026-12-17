@@ -126,8 +126,15 @@ import Testing
         }
         let pakt = be(UInt64(layout.packets.count), 8) + be(UInt64(layout.expectedFrames), 8)
             + be(UInt64(UInt32(bitPattern: layout.primingFrames)), 4) + be(UInt64(UInt32(bitPattern: layout.remainderFrames)), 4) + entries
-        return Array("caff".utf8) + [0, 1, 0, 0] + chunk("desc", desc) + chunk("kuki", layout.cookie) + chunk("pakt", pakt)
-            + chunk("data", be(0, 4) + layout.packets.flatMap { $0 })
+        var out: [UInt8] = Array("caff".utf8)
+        out.append(contentsOf: [0, 1, 0, 0])
+        out.append(contentsOf: chunk("desc", desc))
+        out.append(contentsOf: chunk("kuki", layout.cookie))
+        out.append(contentsOf: chunk("pakt", pakt))
+        var dataBody: [UInt8] = be(0, 4)
+        for packet in layout.packets { dataBody.append(contentsOf: packet) }
+        out.append(contentsOf: chunk("data", dataBody))
+        return out
     }
 
     @Test func anOpusCafReadsBackAsTheStreamItWasWrittenFrom() throws {

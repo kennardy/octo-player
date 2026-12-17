@@ -402,7 +402,11 @@ import Testing
 
     @Test func theFftMatchesAPlainDft() {
         let n = 64
-        let input = (0..<n).map { sin(Double($0) * 0.37) + 0.5 * cos(Double($0) * 1.9) + ($0 == 5 ? 1.0 : 0.0) }
+        let input: [Double] = (0..<n).map { i in
+            let x = Double(i)
+            let impulse: Double = i == 5 ? 1.0 : 0.0
+            return sin(x * 0.37) + 0.5 * cos(x * 1.9) + impulse
+        }
         var out = [Double](repeating: 0, count: n / 2 + 1)
         RealFft(size: n).magnitudes(input, &out)
         for k in 0...(n / 2) {
