@@ -212,9 +212,19 @@ public func quarterSwatches(_ pixels: [UInt32], width: Int, most: Int = 3) -> [[
     let height = width == 0 ? 0 : pixels.count / width
     if width < 2 || height < 2 { return [coverSwatches(pixels, most: most)] }
     let halfW = width / 2, halfH = height / 2
-    return (0..<4).map { q in
-        let x0 = (q % 2) * halfW, y0 = (q / 2) * halfH
-        let part = (0..<(halfW * halfH)).map { i in pixels[(y0 + i / halfW) * width + x0 + i % halfW] }
-        return coverSwatches(part, step: 2, most: most)
+    var quarters: [[CoverSwatch]] = []
+    quarters.reserveCapacity(4)
+    for q in 0..<4 {
+        let x0 = (q % 2) * halfW
+        let y0 = (q / 2) * halfH
+        var part: [UInt32] = []
+        part.reserveCapacity(halfW * halfH)
+        for i in 0..<(halfW * halfH) {
+            let row = y0 + i / halfW
+            let col = x0 + i % halfW
+            part.append(pixels[row * width + col])
+        }
+        quarters.append(coverSwatches(part, step: 2, most: most))
     }
+    return quarters
 }

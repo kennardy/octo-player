@@ -233,10 +233,17 @@ private func sharedEnding(_ a: [String], _ b: [String]) -> Int {
 private func byTitleAndArtist(_ title: String, _ artist: String?, _ lengthMs: Int64, _ byTitle: [String: [M3uSong]]) -> String? {
     let versions = versionOf(title)
     var seen = Set<String>()
-    let candidates = titleKeys(title).flatMap { byTitle[$0] ?? [] }
-        .filter { seen.insert($0.id).inserted }
-        .filter { versionOf($0.title) == versions }
-        .filter { lengthMs <= 0 || $0.durationMs <= 0 || abs(lengthMs - $0.durationMs) <= sameLengthMs }
+    var candidates: [M3uSong] = []
+    for key in titleKeys(title) {
+        guard let bucket = byTitle[key] else { continue }
+        for song in bucket {
+            guard seen.insert(song.id).inserted else { continue }
+            guard versionOf(song.title) == versions else { continue }
+            if lengthMs <= 0 || song.durationMs <= 0 || abs(lengthMs - song.durationMs) <= sameLengthMs {
+                candidates.append(song)
+            }
+        }
+    }
     if let artist, !artist.trimmingCharacters(in: .whitespaces).isEmpty {
         return candidates.first { sameArtist(artist, $0.artist) && SongIdentity.sameTitle(title, $0.title).isSame }?.id
             ?? candidates.first { sameArtist(artist, $0.artist) }?.id
