@@ -75,6 +75,7 @@ import app.winters.octo.desktop.library.SongColumn
 import app.winters.octo.desktop.library.rememberSorted
 import app.winters.octo.desktop.nav.Page
 import app.winters.octo.desktop.nav.Visit
+import app.winters.octo.desktop.search.artistRank
 import app.winters.octo.desktop.search.SearchFilter
 import app.winters.octo.desktop.search.cardShow
 import app.winters.octo.desktop.ui.PageSide
@@ -217,12 +218,21 @@ private fun LazyListScope.before(app: AppState, found: SearchFound, online: Onli
         item(key = "nothing") { NothingHere("Nothing found", "Try other words, or fewer of them.") }
         return
     }
-    if (library.artists.isNotEmpty()) {
+    val profiles = app.connection?.artistProfiles == true
+    if (library.artists.isNotEmpty() || profiles && outside.artists.isNotEmpty()) {
         val all = model.filter == SearchFilter.All
         val waiting = look(online, app.wantsOnline(), outside.artists.size) == OutsideLook.Looking
         val show = cardShow(library.artists.size, outside.artists.size, fits.line, all, library.moreArtists, waiting)
         item(key = "artists") { SectionTitle("Artists", action = seeAll(app, show.cut)) { model.pick(SearchFilter.Artists) } }
-        if (all) {
+        if (profiles && outside.artists.isNotEmpty()) {
+            val cards = (library.artists.map { it to false } + outside.artists.map { it to true })
+                .sortedBy { artistRank(model.text, it.first.name) }
+            if (all) {
+                cardLine("artist-cards", cards.take(fits.line), show.holes) { (artist, out) -> ArtistCard(app, artist, outside = out) }
+            } else {
+                cardGrid("artist-cards", cards, fits.artists) { (artist, out) -> ArtistCard(app, artist, outside = out) }
+            }
+        } else if (all) {
             val cards = library.artists.take(show.library).map { it to false } + outside.artists.take(show.outside).map { it to true }
             cardLine("artist-cards", cards, show.holes) { (artist, out) -> ArtistCard(app, artist, outside = out) }
         } else {
@@ -288,7 +298,7 @@ private fun LazyListScope.after(app: AppState, found: SearchFound, online: Onlin
             }
         }
     }
-    if (library.artists.isEmpty() && outside.artists.isNotEmpty()) {
+    if (app.connection?.artistProfiles != true && library.artists.isEmpty() && outside.artists.isNotEmpty()) {
         val show = cardShow(0, outside.artists.size, fits.line, all, more = false)
         item(key = "out-artists") { SectionTitle("Artists", action = seeAll(app, show.cut)) { model.pick(SearchFilter.Artists) } }
         val cards = outside.artists.take(show.outside)

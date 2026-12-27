@@ -205,7 +205,8 @@ fun LyricsPane(
         when (shown) {
             is LyricsState.Found -> {
                 val lyrics = shown.lyrics
-                val offset by remember(shown.trackId) { timing.offsetFor(shown.trackId) }.collectAsStateWithLifecycle(0L)
+                val savedOffset by remember(shown.trackId) { timing.offsetFor(shown.trackId) }.collectAsStateWithLifecycle(0L)
+                val offset = savedOffset - now.trimStartMs
                 val look by timing.look.collectAsStateWithLifecycle()
                 val calm by timing.reduceMotion.collectAsStateWithLifecycle()
                 val flowing = lyrics.synced && !lyrics.instrumental && look?.style == LyricsStyle.Flowing

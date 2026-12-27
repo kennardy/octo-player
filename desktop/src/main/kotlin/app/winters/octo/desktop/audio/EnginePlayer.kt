@@ -79,6 +79,52 @@ class EnginePlayer(
 ) : DesktopPlayer, SoundTarget {
     private val queue = PlayQueue(random)
     private val lock = Any()
+    private var trims = emptyMap<String, app.winters.octo.subsonic.TrackTrim>()
+    private var originalEntry: Long? = null
+    // The device can still report the last buffer after a reload. Only the engine's
+    // id distinguishes the two clocks; the queue key and server play token stay intact.
+    private val rangeIds = mutableMapOf<Long, String>()
+
+    private fun engineKey(id: String?): Long? {
+        val key = keyOfItem(id?.substringBefore('@')) ?: return null
+        val expected = rangeIds[key]
+        return key.takeIf { if (expected != null) id == expected else '@' !in id.orEmpty() }
+    }
+
+    private fun trimOf(entry: QueueEntry) = if (entry.key == originalEntry) null
+        else trims[sources.serverIdOf(entry.song) ?: entry.song.id]
+
+    fun applyTrims(next: Map<String, app.winters.octo.subsonic.TrackTrim>) = synchronized(lock) {
+        if (next == trims) return@synchronized
+        val current = queue.currentEntry
+        val previous = current?.let(::trimOf)
+        val changed = (trims.keys + next.keys).filterTo(mutableSetOf()) { trims[it] != next[it] }
+        trims = next
+        if (current != null && current.let(::trimOf) != previous) {
+            // Account cache and queue restore can finish in either order. Saved positions
+            // already use the listener's clock.
+            reloadCurrent(preservePosition = !playing && previous == null && lastStarted == null)
+        } else filesChanged(changed)
+    }
+
+    fun original(song: Song) = synchronized(lock) {
+        val current = queue.currentEntry
+        if (current == null || current.song.id != song.id) {
+            queue.replace(listOf(song), 0, false, app.winters.octo.playback.NoSource)
+        }
+        originalEntry = queue.currentEntry?.key
+        playing = true
+        reloadCurrent(preservePosition = false)
+    }
+
+    fun previewItem(song: Song): app.winters.octo.audio.QueueItem {
+        val address = requireNotNull(sources.addressOf(song))
+        val src = address.source
+        val preview = if (src.startsWith("https://") || src.startsWith("http://")) {
+            address.copy(source = src + (if ('?' in src) "&" else "?") + "octoTrimPreview=1")
+        } else address
+        return queueItem(QueueEntry(0, song), preview)
+    }
 
     private var shuffle = false
     private var repeat = RepeatMode.Off
@@ -211,7 +257,7 @@ class EnginePlayer(
             val at = pending
             if (at != null) {
                 val waited = clock() - at.at
-                val arrived = keyOfItem(heard.itemId) == at.key &&
+                val arrived = engineKey(heard.itemId) == at.key &&
                     heard.positionMs >= at.ms - HEARD_SLACK_MS &&
                     heard.positionMs <= at.ms + waited * speed + HEARD_SLACK_MS * 2
                 if (arrived || waited > PENDING_GIVE_UP_MS) {
@@ -222,7 +268,7 @@ class EnginePlayer(
             }
             // The engine is heard on another song for a moment: its news
             // is on the way.
-            if (keyOfItem(heard.itemId) != current.key) return lastShown
+            if (engineKey(heard.itemId) != current.key) return lastShown
             return clamp(heard.positionMs.toLong(), duration).also { lastShown = it }
         }
     }
@@ -235,7 +281,8 @@ class EnginePlayer(
     // from the engine's clock either way, so the switch moves nothing.
     private fun durationMs(heard: Heard = engine.heard()): Long {
         val current = queue.currentEntry ?: return 0
-        val here = heard.takeIf { keyOfItem(it.itemId) == current.key }
+        trimOf(current)?.let { return it.length }
+        val here = heard.takeIf { engineKey(it.itemId) == current.key }
         val engineMs = measured?.takeIf { it.first == current.key }?.second ?: here?.durationMs
         return playingLengthMs(listedLengthMs(current.song), engineMs, here?.positionMs?.toLong() ?: 0)
     }
@@ -247,6 +294,7 @@ class EnginePlayer(
     // the queue changed.
     private fun learnLength(key: Long?, engineMs: Long?): Boolean {
         val entry = queue.songs.firstOrNull { it.key == key } ?: return false
+        if (trimOf(entry) != null) return false
         val ms = lengths.learn(entry.song.id, listedLengthMs(entry.song), engineMs) ?: return false
         if (!queue.updateSong(entry.song.id) { it.withLengthMs(ms) }) return false
         val current = queue.currentEntry
@@ -260,6 +308,7 @@ class EnginePlayer(
 
     override fun play(songs: List<Song>, start: Int, shuffle: Boolean, source: QueueSource) {
         synchronized(lock) {
+            originalEntry = null
             if (queue.currentEntry != null) outgoingPositionMs = positionLocked(engine.heard())
             // A lineup of stations plays in its own order; the listener's
             // shuffle stays as it was for the songs played after it.
@@ -279,6 +328,11 @@ class EnginePlayer(
             val current = queue.currentEntry ?: return
             if (playing) return
             playing = true
+            if (queueEnded && originalEntry == current.key) {
+                originalEntry = null
+                reloadCurrent(preservePosition = false)
+                return
+            }
             queueEnded = false
             if (isRadio(current.song.id)) {
                 // A station joins what is on air now, from a fresh
@@ -426,7 +480,7 @@ class EnginePlayer(
         replacement: List<Song>,
         source: QueueSource,
     ) = edited {
-        val heardKey = keyOfItem(engine.heard().itemId)
+        val heardKey = engineKey(engine.heard().itemId)
         val currentKey = queue.currentEntry?.key
         val pinned = if (heardKey != null && heardKey != currentKey) setOf(heardKey) else emptySet()
         queue.replaceUpcomingMatching(
@@ -561,6 +615,7 @@ class EnginePlayer(
 
     override fun restore(saved: SavedQueue) {
         synchronized(lock) {
+            originalEntry = null
             shuffle = saved.shuffle
             queue.restore(saved.songs.map(lengths::applyTo), saved.order, saved.index, saved.shuffle, saved.sources)
             playing = false
@@ -721,7 +776,7 @@ class EnginePlayer(
         mirror = ordered.map { it.key }
         forgetGone()
         // A live stream starts where its station is.
-        val start = if (live) 0 else startMs
+        val start = if (live || (trimOf(current)?.length ?: Long.MAX_VALUE) <= startMs) 0 else startMs
         engine.load(ordered.map { itemOf(it, replaceIdentity = true) }, mirror.indexOf(current.key), start, play)
         expect(current.key, from = publishedKey)
         setPending(current.key, start)
@@ -732,6 +787,10 @@ class EnginePlayer(
     // it holds the entry, then its queue brought in line; a fresh load when
     // it does not.
     private fun jump(play: Boolean) {
+        if (originalEntry != null) {
+            originalEntry = null
+            return load(startMs = 0, play = play)
+        }
         val current = queue.currentEntry ?: return load(0, false)
         val index = mirror.indexOf(current.key)
         if (index < 0) return load(startMs = 0, play = play)
@@ -773,6 +832,7 @@ class EnginePlayer(
         restarts.keys.retainAll(held)
         reopened.retainAll(held)
         playIdentities.keys.retainAll(held)
+        rangeIds.keys.retainAll(held)
     }
 
     // The playing entry and the one after it get their profiles, so a
@@ -816,7 +876,15 @@ class EnginePlayer(
         } else if (id != null && token != null) {
             playIdentities.putIfAbsent(entry.key, id to token)
         }
-        return queueItem(entry, address)
+        val item = queueItem(entry, address)
+        val trim = trimOf(entry)
+        if (trim == null) {
+            rangeIds.remove(entry.key)
+            return item
+        }
+        val rangeId = "${item.id}@${trim.startMs}:${trim.endMs}"
+        rangeIds[entry.key] = rangeId
+        return item.copy(id = rangeId, trimStartMs = trim.startMs.toULong(), trimEndMs = trim.endMs.toULong(), durationMs = trim.length.toULong())
     }
 
     private fun expect(key: Long, from: Long? = null) {
@@ -855,11 +923,11 @@ class EnginePlayer(
         synchronized(lock) {
             when (event) {
                 is EngineEvent.TrackStarted -> {
-                    val key = keyOfItem(event.itemId)
+                    val key = engineKey(event.itemId) ?: return
                     val entry = queue.songs.firstOrNull { it.key == key }
                     val info = event.info
                     if (entry != null && info != null) decoded = entry.key to songFormatOf(info, entry.song)
-                    if (entry != null) info?.durationMs?.toLong()?.let { measured = entry.key to it }
+                    if (entry != null && trimOf(entry) == null) info?.durationMs?.toLong()?.let { measured = entry.key to it }
                     learnLength(key, info?.durationMs?.toLong())
                     started(key)
                     if (queue.currentEntry?.key == key && playing && !buffering) {
@@ -867,7 +935,7 @@ class EnginePlayer(
                     }
                 }
                 is EngineEvent.TrackEnded -> if (event.reason == EndReason.FINISHED) {
-                    val key = keyOfItem(event.itemId)
+                    val key = engineKey(event.itemId) ?: return
                     if (key == queue.currentEntry?.key) {
                         val finalPos = maxOf(lastShown, durationMs().takeIf { it > 0 } ?: 0L)
                         outgoingPositionMs = finalPos
@@ -901,7 +969,8 @@ class EnginePlayer(
                     stopAfter = false
                 }
                 is EngineEvent.Error -> {
-                    val failed = keyOfItem(event.itemId)?.let { key -> queue.songs.firstOrNull { it.key == key } }
+                    val failedKey = event.itemId?.let { engineKey(it) ?: return }
+                    val failed = failedKey?.let { key -> queue.songs.firstOrNull { it.key == key } }
                     // The server began sending another file for the song
                     // playing: it opens again where it was, in an engine queue
                     // made afresh, once a play of the entry.
@@ -911,20 +980,20 @@ class EnginePlayer(
                     } else {
                         if (failed == null || failed.key == current) soundPlaying = false
                         problem = PlayProblem(plainWords(event.kind, failed?.song?.isExternal == true), failed?.song, event.message.takeIf(String::isNotBlank))
-                        if (event.itemId == null || keyOfItem(event.itemId) == expecting) clearExpecting()
+                        if (failedKey == null || failedKey == expecting) clearExpecting()
                     }
                 }
                 is EngineEvent.StreamTitle -> {
-                    val key = keyOfItem(event.itemId) ?: return
+                    val key = engineKey(event.itemId) ?: return
                     if (queue.songs.none { it.key == key }) return
                     streamTitle = Triple(key, event.title, event.url)
                 }
                 is EngineEvent.Position -> {
-                    val key = keyOfItem(event.itemId)
+                    val key = engineKey(event.itemId) ?: return
                     // The engine's length of the song heard, which a
                     // stream may only learn after it started. The decoder's
                     // word at the start, when it gave one, stands.
-                    val heard = engine.heard().takeIf { keyOfItem(it.itemId) == key }
+                    val heard = engine.heard().takeIf { engineKey(it.itemId) == key }
                     val corrected = learnLength(key, measured?.takeIf { it.first == key }?.second ?: heard?.durationMs)
                     if (key == queue.currentEntry?.key && pending == null) {
                         lastShown = clamp(event.positionMs.toLong(), if (heard != null) durationMs(heard) else durationMs())
@@ -977,6 +1046,15 @@ class EnginePlayer(
             clearExpecting()
         }
         if (key == waiting) clearExpecting()
+        if (originalEntry != null && (originalEntry != key || key == lastStarted)) {
+            val replay = originalEntry == key
+            originalEntry = null
+            if (replay) {
+                reloadCurrent(preservePosition = false)
+                return
+            }
+            engine.replaceQueue(engineOrder().map { itemOf(it, replaceIdentity = false) }, mirror.indexOf(key))
+        }
         if (queue.currentEntry?.key != key) {
             if (queue.currentEntry != null && outgoingPositionMs == null) {
                 outgoingPositionMs = lastShown
@@ -1050,6 +1128,7 @@ class EnginePlayer(
             // A station shows what it has on air; only the current entry
             // carries it, so a saved queue keeps the station.
             current = queue.currentEntry?.let { if (live != null) it.copy(song = shownLive(it.song, live.shown)) else it },
+            trimStartMs = queue.currentEntry?.let(::trimOf)?.startMs ?: 0L,
             upcoming = queue.upcoming,
             played = queue.played,
             rounds = rounds,

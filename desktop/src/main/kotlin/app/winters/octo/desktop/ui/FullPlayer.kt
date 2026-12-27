@@ -406,15 +406,22 @@ private fun PlayerColumn(
             Column(Modifier.weight(1f)) {
                 MarkedTitle(song, OctoType.headline, markColor = muted) { Txt(song.title, OctoType.headline, ink, it, maxLines = 2) }
                 val artist = song.displayArtist ?: song.artist.orEmpty()
-                Txt(
-                    artist,
-                    OctoType.body,
-                    muted,
-                    Modifier.heightIn(min = Focus.MinTarget).clickable(enabled = song.artistId != null, role = Role.Button) {
-                        song.artistId?.let { app.navigator.go(Page.Artist(it, song.artist.orEmpty())) }
+                if (app.connection?.artistProfiles == true && song.artists.size > 1) {
+                    LinkedArtistNames(song.artists, OctoType.body.copy(color = muted), Modifier.heightIn(min = Focus.MinTarget)) {
+                        app.navigator.go(Page.Artist(it.id, it.name))
                         app.fullPlayer = false
-                    },
-                )
+                    }
+                } else {
+                    Txt(
+                        artist,
+                        OctoType.body,
+                        muted,
+                        Modifier.heightIn(min = Focus.MinTarget).clickable(enabled = song.artistId != null, role = Role.Button) {
+                            song.artistId?.let { app.navigator.go(Page.Artist(it, song.artist.orEmpty())) }
+                            app.fullPlayer = false
+                        },
+                    )
+                }
             }
             OnTitleCapitals(OctoType.headline) {
                 val fetches = app.fetches

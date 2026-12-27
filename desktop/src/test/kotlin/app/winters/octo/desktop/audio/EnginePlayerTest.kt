@@ -67,6 +67,29 @@ class EnginePlayerTest : DesktopPlayerContract() {
     }
 
     @Test
+    fun originalPlaysOnlyOnceAndThePersonalClockReturns() {
+        val p = newPlayer() as EnginePlayer
+        val cut = app.winters.octo.subsonic.TrackTrim("s1", "v1", 100_000, 12_000, 92_000)
+        p.applyTrims(mapOf(cut.id to cut))
+        p.play(songs)
+        assertEquals(80_000L, p.state.value.durationMs)
+        assertEquals(12_000L, p.state.value.trimStartMs)
+        p.original(songs.first())
+        assertEquals(100_000L, p.state.value.durationMs)
+        assertEquals(0L, p.state.value.trimStartMs)
+        assertEquals(songs.size, p.state.value.queue.size)
+        p.next()
+        val until = System.currentTimeMillis() + 5_000
+        while (p.positionMs() < 150 && System.currentTimeMillis() < until) Thread.sleep(10)
+        assertEquals("s2", p.state.value.current?.song?.id)
+        p.skipTo(p.state.value.queue.first().key)
+        assertEquals(80_000L, p.state.value.durationMs)
+        assertEquals(12_000L, p.state.value.trimStartMs)
+        p.applyTrims(emptyMap())
+        assertEquals(100_000L, p.state.value.durationMs)
+    }
+
+    @Test
     fun soundComesOutOfTheEngine() {
         val p = newPlayer() as EnginePlayer
         p.play(songs)

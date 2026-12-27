@@ -200,7 +200,9 @@ if (packsNatives) {
 // Android, compiled here from the same file so the two apps lay lyrics out
 // alike. The drawing around it is ported in lyrics/FlowingLyrics.kt.
 val shareLyricsText = tasks.register<Sync>("shareLyricsText") {
-    from(rootProject.file("app/src/main/java/app/winters/octo/player")) { include("FlowingLyricsText.kt") }
+    from(rootProject.file("app/src/main/java/app/winters/octo/player")) {
+        include("FlowingLyricsText.kt", "TrackTrimEditor.kt", "TrimWaveform.kt")
+    }
     into(layout.buildDirectory.dir("generated/sharedLyrics/kotlin"))
 }
 

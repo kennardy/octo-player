@@ -23,6 +23,26 @@ class PlayTokenTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
 
     @Test
+    fun aTrimKeepsThePlayIdentityAndLeavesOtherClipsAlone() {
+        val song = MediaItem.Builder().setMediaId("t1")
+            .setUri(streamUri(StreamRef("server:a", "tr-1", "audio/flac", null))).build().withEntry("e1").withPlayEntry()
+        val cut = app.winters.octo.subsonic.TrackTrim("tr-1", "v1", 242_000, 12_000, 220_000)
+        val clipped = song.personalRange(cut)
+        assertEquals(208_000L, clipped.personalLength)
+        assertEquals(12_000L, clipped.clippingConfiguration.startPositionMs)
+        assertEquals("e1", clipped.entryId)
+        assertEquals(song.localConfiguration?.uri, clipped.localConfiguration?.uri)
+        assertSame(clipped, clipped.personalRange(cut))
+        val reset = clipped.personalRange(null)
+        assertNull(reset.personalLength)
+        assertEquals(song.clippingConfiguration, reset.clippingConfiguration)
+        val otherClip = song.buildUpon().setClippingConfiguration(clipped.clippingConfiguration).build()
+        assertSame(otherClip, otherClip.personalRange(null))
+        assertSame(otherClip, otherClip.personalRange(cut))
+        assertNull(otherClip.personalLength)
+    }
+
+    @Test
     fun aPlaysTokenIsItsEntryAndItsRestartCount() {
         val ref = StreamRef("server:a", "ext-1", "audio/webm", null, entry = "e7")
         assertEquals("e7.0", playTokenOf(ref) { 0 })

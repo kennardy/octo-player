@@ -484,9 +484,11 @@ private fun SongFace(
             }
         }
         if (ownership) OwnershipMark(track)
+        val trim = app.winters.octo.playback.personalTrim(track.id)
         Column(Modifier.weight(1f)) {
             SongTitle(
                 track.title,
+                trimmed = trim != null,
                 explicit = track.explicit == true,
                 style = OctoType.bodySmall,
                 color = OctoColors.TextPrimary,
@@ -517,7 +519,7 @@ private fun SongFace(
             // A song found online has no mark here: its artwork or add
             // button says it. Its length may only be learned by playing it.
             if (!ownership) SourceMark(track)
-            LengthSlot(shownLengthMs(track.durationMs, LocalLearnedLengths.current[track.id]))
+            LengthSlot(trim?.length ?: shownLengthMs(track.durationMs, LocalLearnedLengths.current[track.id]))
         }
         end?.invoke()
     }

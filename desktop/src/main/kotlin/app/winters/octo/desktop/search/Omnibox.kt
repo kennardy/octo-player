@@ -52,7 +52,7 @@ const val COMMAND_MARK = ">"
 // that match, then the library's songs, artists, albums and playlists, what
 // the server found online, and a way to see everything. `found` is the
 // last answer to the search, kept while a newer one is on its way.
-fun omniSections(text: String, found: SearchFound?, commands: List<Command>, recent: List<String>): List<OmniSection> {
+fun omniSections(text: String, found: SearchFound?, commands: List<Command>, recent: List<String>, profiles: Boolean = false): List<OmniSection> {
     val typed = text.trim()
     if (typed.startsWith(COMMAND_MARK)) {
         val matched = matchCommands(commands, typed.removePrefix(COMMAND_MARK))
@@ -67,10 +67,18 @@ fun omniSections(text: String, found: SearchFound?, commands: List<Command>, rec
             if (matched.isNotEmpty()) add(OmniSection("Commands", matched.map(OmniItem::Run)))
         }
         val library = found?.library
+        val best = if (profiles && found != null) {
+            val local = found.library.artists.firstOrNull()?.let { OmniItem.ArtistHit(it, false) }
+            val online = found.outside.artists.firstOrNull()?.let { OmniItem.ArtistHit(it, true) }
+            listOfNotNull(local, online).minByOrNull { artistRank(typed, it.artist.name) }
+                ?.takeIf { artistRank(typed, it.artist.name) <= 1 }
+        } else null
+        if (best != null) add(0, OmniSection("Artist", listOf(best)))
         if (library != null) {
             val songs = library.songs
             if (songs.isNotEmpty()) add(OmniSection("Songs", songs.take(SONGS).mapIndexed { i, song -> OmniItem.SongHit(song, songs, i, outside = false) }))
-            if (library.artists.isNotEmpty()) add(OmniSection("Artists", library.artists.take(ARTISTS).map { OmniItem.ArtistHit(it, outside = false) }))
+            val artists = library.artists.filterNot { it.id == best?.artist?.id }
+            if (artists.isNotEmpty()) add(OmniSection("Artists", artists.take(ARTISTS).map { OmniItem.ArtistHit(it, outside = false) }))
             if (library.albums.isNotEmpty()) add(OmniSection("Albums", library.albums.take(ALBUMS).map { OmniItem.AlbumHit(it, outside = false) }))
             if (library.playlists.isNotEmpty()) add(OmniSection("Playlists", library.playlists.take(PLAYLISTS).map(OmniItem::PlaylistHit)))
         }
@@ -81,7 +89,7 @@ fun omniSections(text: String, found: SearchFound?, commands: List<Command>, rec
             val albums = (outside.albums.take(1) + outside.partAlbums.take(1)).filter { seenAlbums.add(it.id) }
             val outsideItems = buildList<OmniItem> {
                 songs.take(OUTSIDE).forEachIndexed { i, song -> add(OmniItem.SongHit(song, songs, i, outside = true)) }
-                outside.artists.take(1).forEach { add(OmniItem.ArtistHit(it, outside = true)) }
+                outside.artists.filterNot { it.id == best?.artist?.id }.take(1).forEach { add(OmniItem.ArtistHit(it, outside = true)) }
                 albums.forEach { add(OmniItem.AlbumHit(it, outside = true)) }
             }
             if (outsideItems.isNotEmpty()) {

@@ -9,6 +9,45 @@ import OctoKit
 final class PlaybackEngine: @preconcurrency SleepTarget {
     private(set) var deck: Deck
     private(set) var queue = PlayQueue()
+    private(set) var trims: [String: TrackTrim] = [:]
+    var originalEntry: String?
+
+    func trim(_ item: QueueItem) -> TrackTrim? {
+        if let originalEntry, item.entryId == originalEntry { return nil }
+        return personalTrim(item)
+    }
+
+    // A repeat may already be decoding while the one-off original is still playing.
+    func personalTrim(_ item: QueueItem) -> TrackTrim? {
+        guard !trims.isEmpty, !item.isFind, !item.isRadioStation else { return nil }
+        if let ref = parseStreamUri(item.uri) {
+            guard let cut = trims[ref.serverId], ref.sourceId == nil || ref.sourceId == streamContext().sourceId else { return nil }
+            return cut
+        }
+        guard let id = item.downloadServerId, let cut = trims[id], item.downloadSourceId == streamContext().sourceId else { return nil }
+        return cut
+    }
+
+    func applyTrims(_ value: [String: TrackTrim]) {
+        guard trims != value else { return }
+        let old = currentItem.flatMap(trim)
+        let next = queue.nextOnEnd.map { queue.items[$0] }
+        let oldNext = next.flatMap(personalTrim)
+        trims = value
+        let currentChanged = old != currentItem.flatMap(trim)
+        let nextChanged = oldNext != next.flatMap(personalTrim)
+        guard currentChanged || nextChanged else { return }
+        crossfader.interrupt()
+        deck.setFollowing(nil)
+        if nextChanged, let key = next?.entryId { crossfader.forgetReads(of: key) }
+        if currentChanged, let key = currentItem?.entryId, deck.item != nil {
+            _ = reloadCurrent(entryId: key, preservePosition: false)
+            return
+        } else if let item = currentItem, let cut = trim(item), restoredPositionMs >= cut.length {
+            restoredPositionMs = 0
+        }
+        crossfader.followUp()
+    }
     let output: DeckOutput
     let lengths: RealLengths
     private(set) var crossfader: Crossfader!
@@ -68,14 +107,17 @@ final class PlaybackEngine: @preconcurrency SleepTarget {
     func streamContext() -> StreamContext { streamContextNow() }
 
     /// A deck's source for a song, at `startMs`.
-    func makeSource(_ item: QueueItem, startMs: Int, setUp: SongSetUp? = nil) -> DeckSource {
+    func makeSource(_ item: QueueItem, startMs: Int, setUp: SongSetUp? = nil, following: Bool = false) -> DeckSource {
         let scheme = URL(string: item.uri)?.scheme
         let local = parseStreamUri(item.uri) == nil && isLocalScheme(scheme)
         // The sound waiting is held long enough for the start-after wait at the fastest speed.
         let holdSeconds = max(15, Double(startAfterMs) / 1_000 * Double(Pace.fastestSpeed) / 0.75)
-        return DeckSource(item: item, setUp: setUp ?? songSetUp?(item), startMs: startMs, outputRate: deckRate, isLocal: local,
+        let cut = following ? personalTrim(item) : trim(item)
+        let start = cut.map { startMs >= $0.length ? 0 : startMs } ?? startMs
+        return DeckSource(item: item, setUp: setUp ?? songSetUp?(item), startMs: start, outputRate: deckRate, isLocal: local,
                           holdSeconds: holdSeconds,
                           skipSilence: skipSilence,
+                          trim: cut,
                           open: SongOpener.opener(item, context: streamContext(), outputRate: deckRate))
     }
 
@@ -173,11 +215,12 @@ final class PlaybackEngine: @preconcurrency SleepTarget {
 
     /// A new queue, playing from `startIndex` at `startMs`. `shuffled` starts it in a random
     /// play order.
-    func setQueue(_ items: [QueueItem], startIndex: Int, startMs: Int = 0, shuffled: Bool? = nil, play: Bool) {
+    func setQueue(_ items: [QueueItem], startIndex: Int, startMs: Int = 0, shuffled: Bool? = nil, play: Bool, original: Bool = false) {
         crossfader.interrupt()
         queue.setItems(items, startIndex: startIndex)
         if let shuffled { queue.shuffle = shuffled }
         if shuffled == true, let first = queue.firstIndex, startIndex < 0 { queue.setCurrent(first) }
+        originalEntry = original ? currentKey : nil
         ended = false
         stoppedAtEnd = false
         let wasPlaying = playWhenReady
@@ -209,10 +252,12 @@ final class PlaybackEngine: @preconcurrency SleepTarget {
         if let order { queue.setPlayOrder(order) }
         queue.repeatMode = repeatMode
         queue.shuffle = shuffle
+        originalEntry = nil
         playWhenReady = false
         ended = false
         stoppedAtEnd = false
         restoredPositionMs = max(0, positionMs)
+        if let cut = currentItem.flatMap(trim), restoredPositionMs >= cut.length { restoredPositionMs = 0 }
         crossfader.followUp()
         onQueueChange?()
         onSongChange?(.playlistChanged)
@@ -243,12 +288,14 @@ final class PlaybackEngine: @preconcurrency SleepTarget {
         resumeWhenFocusReturns = false
         if ended {
             // The queue played out: it starts again from its first song.
+            originalEntry = nil
             ended = false
             if let first = queue.firstIndex { queue.setCurrent(first) }
             playWhenReady = true
             loadCurrent(atMs: 0)
             onSongChange?(.seek)
         } else if stoppedAtEnd {
+            originalEntry = nil
             stoppedAtEnd = false
             playWhenReady = true
             if let next = queue.nextOnEnd {
@@ -305,11 +352,14 @@ final class PlaybackEngine: @preconcurrency SleepTarget {
     }
 
     func seek(toMs ms: Int) {
-        guard queue.currentItem != nil else { return }
+        guard let item = queue.currentItem else { return }
+        let finishedOriginal = (ended || stoppedAtEnd) && originalEntry != nil
+        if finishedOriginal { originalEntry = nil }
+        let ms = trim(item).map { min($0.length, max(0, ms)) } ?? ms
         crossfader.interrupt()
         ended = false
         stoppedAtEnd = false
-        if deck.item == nil || deck.item?.entryId != queue.currentItem?.entryId {
+        if finishedOriginal || deck.item == nil || deck.item?.entryId != queue.currentItem?.entryId {
             loadCurrent(atMs: ms)
         } else {
             deck.seek(toMs: ms)
@@ -435,6 +485,7 @@ final class PlaybackEngine: @preconcurrency SleepTarget {
     func seek(to index: Int, ms: Int = 0) {
         guard queue.items.indices.contains(index) else { return }
         crossfader.interrupt()
+        originalEntry = nil
         ended = false
         stoppedAtEnd = false
         queue.setCurrent(index)
@@ -638,6 +689,7 @@ final class PlaybackEngine: @preconcurrency SleepTarget {
     /// sounding. Their processors run the blend's volumes; the decks' own volume only carries the
     /// sleep timer's fade. The incoming deck keeps the play state it has.
     func handOver(into: Deck, from: Deck) {
+        originalEntry = nil
         deck = into
         if let next = queue.nextOnEnd, queue.items[next].entryId == into.item?.entryId {
             queue.setCurrent(next)
@@ -761,6 +813,7 @@ final class PlaybackEngine: @preconcurrency SleepTarget {
     private func handle(_ event: DeckEvent) {
         switch event {
         case .advanced(let from, let to):
+            originalEntry = nil
             if let at = to.entryId.flatMap(queue.position(ofEntry:)) { queue.setCurrent(at) }
             lengthTold = nil
             crossfader.songChanged()
@@ -790,6 +843,7 @@ final class PlaybackEngine: @preconcurrency SleepTarget {
                 stopOutputLater()
             } else if let next = queue.nextOnEnd {
                 // Nothing was loaded to follow in time: the next song plays now.
+                originalEntry = nil
                 queue.setCurrent(next)
                 loadCurrent(atMs: 0)
                 onSongChange?(.auto)
@@ -818,12 +872,12 @@ final class PlaybackEngine: @preconcurrency SleepTarget {
     private func loadFollowingWhenNear(now: Bool = false) {
         guard deck.followingItem == nil, !deck.pauseAtEndOfSong, let current = deck.current, !current.item.isRadioStation,
               current.item.entryId == queue.currentItem?.entryId, let next = queue.nextOnEnd else { return }
-        let length = playingLengthMs(listedMs: lengths.lengthMs(current.item.trackId, listedMs: current.item.durationMs),
+        let length = current.trim?.length ?? playingLengthMs(listedMs: lengths.lengthMs(current.item.trackId, listedMs: current.item.durationMs),
                                      playerMs: current.measuredMs, positionMs: deck.positionMs)
         let near = now || crossfader.armed || current.decodedToEnd.load(ordering: .relaxed)
             || (length > 0 && length - deck.positionMs < 30_000)
         guard near else { return }
-        deck.setFollowing(makeSource(queue.items[next], startMs: 0))
+        deck.setFollowing(makeSource(queue.items[next], startMs: 0, following: true))
     }
 
     /// The playing song's follower, loaded now: a blend was registered.

@@ -243,6 +243,9 @@ private fun ColumnScope.SongFixDialog(
                                     onPutBack = { submit(SongFixSubmitKind.PutBack) },
                                 )
                             }
+                            if (current.options.canReplace && app.trims.offered(song)) {
+                                NoticeBanner("Replacing this audio resets personal trims for this file.", error = false)
+                            }
                             if (!current.options.canReplace) {
                                 val reason = current.options.roleReason?.trim()?.takeIf(String::isNotEmpty)
                                     ?: if (!current.hasAnyAction) SongFixWords.NOTHING_AVAILABLE else null

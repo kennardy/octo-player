@@ -101,6 +101,23 @@ pub struct Deck {
     live: bool,
 }
 
+#[derive(Clone, Copy, Default)]
+pub struct Bounds {
+    pub start: f64,
+    pub end: Option<f64>,
+}
+
+impl Bounds {
+    pub fn from_item(item: &crate::api::QueueItem) -> Self {
+        match (item.trim_start_ms, item.trim_end_ms) {
+            (Some(a), Some(b)) if !item.live && a < b => {
+                Self { start: a as f64 / 1000.0, end: Some(b as f64 / 1000.0) }
+            }
+            _ => Self::default(),
+        }
+    }
+}
+
 impl Deck {
     /// Starts opening `source` (a path or an address) at `start_secs`.
     pub fn open(key: u64, source: String, start_secs: f64, http: HttpOptions) -> Deck {
@@ -110,12 +127,17 @@ impl Deck {
     /// The same, decoding up to `first_secs` ahead before the first read
     /// (never less than usual), so playback can wait for that much. A live
     /// stream always starts where its server is.
-    pub fn open_ahead(
+    pub fn open_ahead(key: u64, source: String, start_secs: f64, http: HttpOptions, first_secs: f64) -> Deck {
+        Self::open_window(key, source, start_secs, http, first_secs, Bounds::default())
+    }
+
+    pub fn open_window(
         key: u64,
         source: String,
         start_secs: f64,
         mut http: HttpOptions,
         first_secs: f64,
+        bounds: Bounds,
     ) -> Deck {
         let starved = Arc::new(AtomicBool::new(false));
         let cancel = Arc::new(AtomicBool::new(false));
@@ -131,7 +153,7 @@ impl Deck {
                 head_secs: start_secs,
                 status: DeckStatus::Opening,
                 info: None,
-                seek: (start_secs > 0.0).then_some(start_secs),
+                seek: (start_secs > 0.0 || bounds.start > 0.0).then_some(start_secs),
                 seek_generation: 0,
                 stop: false,
                 capacity: 0,
@@ -146,8 +168,10 @@ impl Deck {
         let spawned = thread::Builder::new().name("octo-deck".into()).spawn(move || {
             let watch = worker.clone();
             // Whatever goes wrong in there, the player hears of it.
-            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(worker, source, http, first)))
-                .is_err()
+            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                run(worker, source, http, first, bounds)
+            }))
+            .is_err()
             {
                 let mut state = watch.lock();
                 let broke = Failure::new(crate::error::ErrorKind::Other, "decoding broke down");
@@ -263,7 +287,7 @@ impl Drop for Deck {
     }
 }
 
-fn run(shared: Arc<Shared>, source: String, http: HttpOptions, first_secs: f64) {
+fn run(shared: Arc<Shared>, source: String, http: HttpOptions, first_secs: f64, bounds: Bounds) {
     if shared.cancel.load(Ordering::Acquire) || shared.lock().stop {
         return;
     }
@@ -277,10 +301,13 @@ fn run(shared: Arc<Shared>, source: String, http: HttpOptions, first_secs: f64) 
     // reached: the new stream's sound before it is heard already.
     let mut skip_until: Option<f64> = None;
     let opened = if by_time {
-        let start = shared.lock().seek.take().unwrap_or(0.0);
+        let start = bounds.start + shared.lock().seek.take().unwrap_or(0.0);
+        if bounds.end.is_some() {
+            skip_until = Some(start);
+        }
         let (address, landed) = source::at_time(&source, start);
         offset = landed;
-        shared.lock().head_secs = landed;
+        shared.lock().head_secs = (landed - bounds.start).max(0.0);
         let offset_ms = (landed.max(0.0) * 1_000.0).round() as u64;
         match source::open(&address, http.clone()).and_then(|o| Decoder::open_at(o, offset_ms)) {
             // Broken off before it could be read: opened again at its time,
@@ -288,7 +315,7 @@ fn run(shared: Arc<Shared>, source: String, http: HttpOptions, first_secs: f64) 
             Err(f) if f.reopen => {
                 open_at_time(&source, &http, start, &mut reopens, false).map(|(decoder, at)| {
                     offset = at;
-                    shared.lock().head_secs = at;
+                    shared.lock().head_secs = (at - bounds.start).max(0.0);
                     decoder
                 })
             }
@@ -325,6 +352,9 @@ fn run(shared: Arc<Shared>, source: String, http: HttpOptions, first_secs: f64) 
         state.capacity = (rate * first_secs) as usize;
         state.pcm = Fifo::with_capacity(state.capacity * 2 + 16_384);
         state.info = Some(decoder.info().clone());
+        if let (Some(info), Some(end)) = (&mut state.info, bounds.end) {
+            info.duration_ms = Some(((end - bounds.start) * 1000.0).round() as u64);
+        }
         state.status = DeckStatus::Playing;
         shared.wake.notify_all();
     }
@@ -338,6 +368,7 @@ fn run(shared: Arc<Shared>, source: String, http: HttpOptions, first_secs: f64) 
                     return;
                 }
                 if let Some(target) = state.seek.take() {
+                    let target = bounds.start + target;
                     let generation = state.seek_generation;
                     drop(state);
                     let landed = if by_time {
@@ -376,7 +407,10 @@ fn run(shared: Arc<Shared>, source: String, http: HttpOptions, first_secs: f64) 
                     state = shared.lock();
                     if state.seek_generation == generation {
                         match landed {
-                            Ok(at) => state.head_secs = at,
+                            Ok(at) => {
+                                skip_until = bounds.end.map(|_| target);
+                                state.head_secs = (at - bounds.start).max(0.0);
+                            }
                             Err(f) => {
                                 log::warn!("seek failed: {f}");
                                 state.status = DeckStatus::Failed(f);
@@ -423,8 +457,15 @@ fn run(shared: Arc<Shared>, source: String, http: HttpOptions, first_secs: f64) 
                     block_secs += early as f64 / rate;
                     skip_until = None;
                 }
+                if let Some(end) = bounds.end {
+                    let left = ((end - block_secs) * rate).round().max(0.0) as usize;
+                    if left <= block.len() / 2 {
+                        block.truncate(left * 2);
+                        state.status = DeckStatus::Ended;
+                    }
+                }
                 if state.pcm.is_empty() {
-                    state.head_secs = block_secs;
+                    state.head_secs = (block_secs - bounds.start).max(0.0);
                 }
                 let kept_secs = (block.len() / 2) as f64 / rate;
                 good_audio_secs += kept_secs;
@@ -687,6 +728,29 @@ mod tests {
         assert!(failure.is_none());
         assert_eq!(all.len(), samples.len());
         assert_eq!(all[1234], samples[1234] as f32 / 32768.0);
+    }
+
+    #[test]
+    fn personal_bounds_rebase_the_clock_and_cut_the_last_block() {
+        let dir = temp_dir();
+        let path = dir.join("cut.wav");
+        let samples = sine(440.0, 48000, 2, 0, 96000, 0.5);
+        write_wav(&path, 48000, 2, &samples);
+        let bounds = Bounds { start: 0.123, end: Some(1.234) };
+        let deck =
+            Deck::open_window(1, path.to_string_lossy().into(), 0.0, HttpOptions::default(), 0.0, bounds);
+        wait_ready(&deck);
+        assert_eq!(deck.info().unwrap().duration_ms, Some(1111));
+        let mut buf = [0.0; 64];
+        let r = deck.read(&mut buf);
+        assert!(r.start_secs.abs() < 1e-9);
+        assert_eq!(buf[0], samples[123 * 48 * 2] as f32 / 32768.0);
+        deck.seek(0.5);
+        wait_ready(&deck);
+        let (rest, failure) = read_all(&deck);
+        assert!(failure.is_none());
+        assert_eq!(rest.len(), 611 * 48 * 2);
+        assert_eq!(rest[0], samples[623 * 48 * 2] as f32 / 32768.0);
     }
 
     #[test]

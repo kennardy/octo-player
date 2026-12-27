@@ -90,6 +90,7 @@ class OctoApp : Application(), SingletonImageLoader.Factory {
     @Inject lateinit var totals: PlayTotals
     @Inject lateinit var playlistSync: PlaylistSync
     @Inject lateinit var versionFeed: StreamVersionFeed
+    @Inject lateinit var trims: app.winters.octo.playback.AndroidTrims
     @Inject lateinit var crashReporting: CrashReporting
     private var allStarted = false
 
@@ -173,6 +174,7 @@ class OctoApp : Application(), SingletonImageLoader.Factory {
         // Saved copies of songs found online whose version changed on the
         // server go, read at each sign-in.
         versionFeed.start()
+        trims.start(scope)
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader {

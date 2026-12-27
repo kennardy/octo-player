@@ -49,6 +49,32 @@ class EngineSyncTest {
     private fun EnginePlayer.key(id: String) = state.value.queue.first { it.song.id == id }.key
 
     @Test
+    fun lateCutBuffersCannotChangeTheOriginalOrItsLibraryLength() {
+        val (p, engine) = setUp()
+        val cut = app.winters.octo.subsonic.TrackTrim("s1", "v1", 100_000, 12_000, 92_000)
+        p.applyTrims(mapOf(cut.id to cut))
+        p.play(songs, 0, shuffle = false)
+        val clipped = engine.queue.first().id
+        val oldStart = EngineEvent.TrackStarted(clipped, 0u, TrackInfo("flac", true, 44_100u, 2u, 16u, 80_000uL, null))
+        engine.heard = Heard(clipped, 2_000.0, 80_000)
+        engine.emit(oldStart)
+        p.original(songs.first())
+        assertEquals(100_000L, p.state.value.durationMs)
+        engine.emit(oldStart)
+        engine.emit(EngineEvent.Position(clipped, 2_100.0))
+        engine.emit(EngineEvent.TrackStarted(engine.queue.first().id, 0u, null))
+        assertEquals(100_000L, p.state.value.durationMs)
+        assertEquals(0L, p.state.value.trimStartMs)
+        p.next()
+        p.skipTo(p.key("s1"))
+        assertEquals(80_000L, p.state.value.durationMs)
+        p.applyTrims(emptyMap())
+        engine.emit(oldStart)
+        assertEquals(100_000L, p.state.value.durationMs)
+        assertEquals(100, p.state.value.queue.first().song.duration)
+    }
+
+    @Test
     fun playLoadsTheSongsInTheOrderTheyPlay() {
         val (p, engine) = setUp()
         p.play(songs, 2, shuffle = true)

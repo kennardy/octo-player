@@ -55,3 +55,9 @@ app/src/main/java/app/winters/octo/ui/output/OutputSheet.kt | Color.Black | over
 app/src/main/java/app/winters/octo/ui/signin/SignInScreen.kt | Color.Black | mask
 app/src/main/java/app/winters/octo/ui/sound/ResponseGraph.kt | Color.White | self-contained pill
 app/src/main/java/app/winters/octo/ui/sound/ResponseGraph.kt | Color.Black | self-contained pill
+app/src/main/java/app/winters/octo/player/TrackTrimEditor.kt | Color.Black | self-contained pill
+app/src/main/java/app/winters/octo/player/TrackTrimEditor.kt | Color.White | self-contained pill
+app/src/main/java/app/winters/octo/player/TrimWaveform.kt | Color.Black | scrim
+app/src/main/java/app/winters/octo/player/TrimWaveform.kt | Color.Black | scrim
+app/src/main/java/app/winters/octo/player/TrimWaveform.kt | Color.Black | mask
+app/src/main/java/app/winters/octo/player/TrimWaveform.kt | Color.Black | mask

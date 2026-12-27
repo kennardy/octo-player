@@ -566,7 +566,8 @@ private fun SongLine(entry: QueueEntry, modifier: Modifier = Modifier, handle: M
     ) {
         Artwork(entry.artwork, 44.dp, shape = RoundedCornerShape(6.dp), outside = isOutsideLibrary(entry.trackId))
         Column(Modifier.weight(1f)) {
-            SongTitle(entry.title, explicit = entry.explicit, style = OctoType.bodySmall, color = OctoColors.TextPrimary)
+            SongTitle(entry.title, explicit = entry.explicit, style = OctoType.bodySmall, color = OctoColors.TextPrimary,
+                trimmed = app.winters.octo.playback.personalTrim(entry.trackId) != null)
             Text(subtitle, style = OctoType.caption, color = OctoColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (entry.autoplay) Text("Autoplay", style = OctoType.caption, color = OctoColors.TextMuted)

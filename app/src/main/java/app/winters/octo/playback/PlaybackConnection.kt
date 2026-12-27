@@ -50,6 +50,7 @@ data class NowPlaying(
     val quality: AudioQuality? = null,
     val isPlaying: Boolean = false,
     val durationMs: Long = 0,
+    val trimStartMs: Long = 0,
     val shuffle: Boolean = false,
     val repeatMode: Int = Player.REPEAT_MODE_OFF,
     // Playing on a TV or speaker, and that device's volume from 0 to 1.
@@ -322,6 +323,10 @@ open class PlaybackConnection @Inject constructor(
         if (trackIds.isEmpty()) return
         val (ids, at) = idsAround(trackIds, startIndex)
         playList(ListSpec.Ids(ids, source), if (shuffle) null else ListStart.At(at, 0), shuffle, source)
+    }
+
+    fun playOriginal(trackId: String) = withController { c ->
+        tracked(c.sendCustomCommand(PLAY_ORIGINAL, Bundle().apply { putString(ARG_SONG_ID, trackId) }))
     }
 
     // Plays a station's songs from one of them, under its name; as they run
@@ -599,6 +604,7 @@ open class PlaybackConnection @Inject constructor(
             quality = audioQuality(meta?.extra(EXTRA_MIME), player.currentTracks)
                 ?.playingAt(if (player.deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE) null else outputRate()),
             isPlaying = player.isPlaying,
+            trimStartMs = item?.takeIf { it.personalLength != null }?.clippingConfiguration?.startPositionMs ?: 0L,
             durationMs = songLengthMs(listedLengthMs(item), player.duration, player.currentPosition.coerceAtLeast(0)),
             shuffle = player.shuffleModeEnabled,
             repeatMode = player.repeatMode,
@@ -650,7 +656,7 @@ open class PlaybackConnection @Inject constructor(
 
     // A song's listed length, corrected where playing it found it wrong.
     private fun listedLengthMs(item: MediaItem?): Long =
-        item?.let { lengths.lengthMs(it.mediaId, it.mediaMetadata.durationMs ?: 0) } ?: 0
+        item?.let { it.personalLength ?: lengths.lengthMs(it.mediaId, it.mediaMetadata.durationMs ?: 0) } ?: 0
 
     // The rate the phone's audio output mixes at, which Android resamples
     // songs to unless it plays them bit for bit.

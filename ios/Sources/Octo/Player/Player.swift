@@ -25,6 +25,28 @@ final class Player {
     private(set) var wantsToPlay = false
     private(set) var elapsed: TimeInterval = 0
     private(set) var duration: TimeInterval = 0
+    var trims: [String: TrackTrim] = [:] {
+        didSet {
+            guard trims != oldValue else { return }
+            engine.applyTrims(trims)
+            publishQueue()
+            publishPosition()
+        }
+    }
+    private(set) var trimStartMs = 0
+
+    func playOriginal(_ song: Song) async {
+        guard let item = currentItem, item.trackId == song.id, let id = item.entryId else {
+            let account = session.activeId
+            let items = await playable.items([song], source: .played(nil))
+            guard account == session.activeId, let found = items.compactMap({ $0 }).first else { return }
+            load([found], startIndex: 0, shuffled: false, original: true)
+            return
+        }
+        engine.originalEntry = id
+        _ = reloadCurrent(entryId: id, preservePosition: false)
+        resume()
+    }
     /// The song radio was started from, while the queue is a radio.
     private(set) var radioSeed: Song?
     /// Active radio or Autoplay session for live retuning from Queue, Now Playing, and Settings.
@@ -323,12 +345,12 @@ final class Player {
         }
     }
 
-    private func load(_ items: [QueueItem], startIndex: Int, shuffled: Bool, keepRadio: Bool = false) {
+    private func load(_ items: [QueueItem], startIndex: Int, shuffled: Bool, keepRadio: Bool = false, original: Bool = false) {
         if !keepRadio { clearRadioSession() }
         waitingForConnection = false
         headset.forgetLoss()
         // Shuffled, the queue starts at the first song of its random order.
-        engine.setQueue(items, startIndex: shuffled ? -1 : startIndex, shuffled: shuffled, play: true)
+        engine.setQueue(items, startIndex: shuffled ? -1 : startIndex, shuffled: shuffled, play: true, original: original)
     }
 
     /// A spoken request, like "play Nothing Was the Same". An album or artist named exactly (case,
@@ -1261,6 +1283,12 @@ final class Player {
         }
         engine.onLengthFound = { [weak self] item, measured in
             guard let self else { return }
+            if let cut = self.engine.trim(item) {
+                self.tracker.lengthFound(item.trackId, length: cut.length)
+                self.publishPosition()
+                self.publishQuality()
+                return
+            }
             if let findLengths = self.findLengths {
                 let trackId = item.trackId, listed = Int64(item.durationMs)
                 Task { try? await findLengths.learn(trackId, listedMs: listed, playerMs: Int64(measured)) }
@@ -1276,6 +1304,7 @@ final class Player {
 
     private func songChanged(_ reason: SongChange) {
         waitingForConnection = false
+        if engine.originalEntry != engine.currentKey { engine.originalEntry = nil }
         timeEvents += 1
         publishQueue()
         publishPosition()
@@ -1283,7 +1312,7 @@ final class Player {
         sleepTimer.songChanged(reason)
         let item = engine.currentItem
         reportPlaybackSongChanged(item, reason: reason)
-        tracker.moved(item?.trackId, length: item.map { lengths.lengthMs($0.trackId, listedMs: $0.durationMs) } ?? 0)
+        tracker.moved(item?.trackId, length: item.map { engine.trim($0)?.length ?? lengths.lengthMs($0.trackId, listedMs: $0.durationMs) } ?? 0)
         saveQueue()
         serverQueue.changed(queueSnapshot(), items: engine.queue.items)
         stationRefill?.check()
@@ -1463,7 +1492,11 @@ final class Player {
         let queueState = engine.queue
         items = queueState.items
         // Each song shows the length of its sound once playing found its listing wrong.
-        queue = queueState.items.map { lengths.applyTo(songOf($0)) }
+        queue = queueState.items.map { item in
+            let song = songOf(item)
+            if let cut = engine.trim(item) { return song.withLength(ms: cut.length) }
+            return lengths.applyTo(song)
+        }
         index = queueState.current
         repeatMode = queueState.repeatMode
         shuffled = queueState.shuffle
@@ -1484,12 +1517,15 @@ final class Player {
         guard let item = engine.currentItem else {
             elapsed = 0
             duration = 0
+            trimStartMs = 0
             return
         }
         let position = engine.positionMs
         let listed = lengths.lengthMs(item.trackId, listedMs: item.durationMs)
         elapsed = Double(position) / 1000
-        duration = Double(playingLengthMs(listedMs: listed, playerMs: engine.measuredMs, positionMs: position)) / 1000
+        let cut = engine.trim(item)
+        trimStartMs = cut?.startMs ?? 0
+        duration = Double(cut?.length ?? playingLengthMs(listedMs: listed, playerMs: engine.measuredMs, positionMs: position)) / 1000
         tickedAt = Date()
     }
 
@@ -1637,8 +1673,12 @@ final class Player {
 
     private func queueSnapshot() -> OctoKit.QueueSnapshot {
         let state = engine.queue
+        var position = max(0, engine.positionMs)
+        if engine.originalEntry != nil, let item = engine.currentItem, let cut = engine.personalTrim(item) {
+            position = position < cut.endMs ? max(0, position - cut.startMs) : 0
+        }
         return OctoKit.QueueSnapshot(trackIds: state.trackIds, shuffleOrder: state.order, index: state.current,
-                                     positionMs: max(0, engine.positionMs), repeatMode: state.repeatMode.rawValue,
+                                     positionMs: position, repeatMode: state.repeatMode.rawValue,
                                      shuffle: state.shuffle, items: state.items)
     }
 

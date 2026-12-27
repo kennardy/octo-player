@@ -109,6 +109,34 @@ class OctoPlaybackReloadTest {
     fun closeRigs() = PlayerRig.closeAll()
 
     @Test
+    fun originalOnceKeepsTheQueueAndDoesNotLeakIntoTheNextPlay() = runTest {
+        val rig = PlayerRig(listOf(PcmSong("a", 5_000), PcmSong("b", 2_500, sign = -1)))
+        val player = rig.player
+        val trim = app.winters.octo.subsonic.TrackTrim("a", "v1", 5_000, 500, 4_000)
+        player.trimForItem = { item -> trim.takeIf { item.mediaId == "a" } }
+        val songs = listOf(rig.song("a").item(), rig.song("b").item(), rig.song("a").item("q:again"))
+        player.setMediaItems(songs, 0, 0)
+        assertEquals(3_500L, player.currentMediaItem?.personalLength)
+        assertTrue(player.playOriginal())
+        assertEquals(3, player.mediaItemCount)
+        assertNull(player.currentMediaItem?.personalLength)
+        assertEquals(3_500L, player.getMediaItemAt(2).personalLength)
+        player.finishOriginal("q:a", repeat = true)
+        assertEquals(3_500L, player.currentMediaItem?.personalLength)
+        player.withOriginalEntry("q:a") { PlayAnswer(false) }
+        player.setMediaItems(songs, 0, 0)
+        assertEquals(3_500L, player.currentMediaItem?.personalLength)
+        player.withOriginalEntry("q:a") {
+            player.setMediaItems(songs, 0, 0)
+            PlayAnswer(true)
+        }
+        assertNull(player.currentMediaItem?.personalLength)
+        player.seekTo(1, 0)
+        player.finishOriginal("q:b", repeat = false)
+        assertEquals(3_500L, player.getMediaItemAt(0).personalLength)
+    }
+
+    @Test
     fun versionDropsResetsLibraryTrackIdTimingFencesCacheAndEmitsEvents() = runTest {
         val copies = FakeCopies()
         val timings = mutableListOf<String>()

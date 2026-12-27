@@ -46,6 +46,7 @@ final class DeckSource: @unchecked Sendable {
     /// Tells this song load apart from every other.
     let serial = DeckSource.made.add(1, ordering: .relaxed).newValue
     let item: QueueItem
+    let trim: TrackTrim?
     /// Whether the deck's live tap hears this song: a radio station is never read for a blend.
     /// Stored, since the render thread reads it at each song's start and must not touch the item.
     let listens: Bool
@@ -79,8 +80,9 @@ final class DeckSource: @unchecked Sendable {
     #endif
 
     init(item: QueueItem, setUp: SongSetUp?, startMs: Int, outputRate: Double, isLocal: Bool, holdSeconds: Double = 15,
-         skipSilence: Bool, open: @escaping @Sendable (OpenToken) throws -> OpenedSong) {
+         skipSilence: Bool, trim: TrackTrim? = nil, open: @escaping @Sendable (OpenToken) throws -> OpenedSong) {
         self.item = item
+        self.trim = trim
         listens = !item.isRadioStation
         self.setUp = setUp
         self.outputRate = outputRate
@@ -147,7 +149,7 @@ final class DeckSource: @unchecked Sendable {
         condition.withLock {
             _loudness = tags
             _opened = true
-            _measuredMs = initialMs
+            _measuredMs = trim?.length ?? initialMs
             _quality = (decoder.codecMime, decoder.bitDepth, Int(decoder.fileSampleRate), decoder.bitrate)
         }
         var songFrame: Int64 = 0
@@ -158,7 +160,10 @@ final class DeckSource: @unchecked Sendable {
         let scratch = (0..<PCMRing.channels).map { _ in UnsafeMutablePointer<Float>.allocate(capacity: block) }
         defer { for buffer in scratch { buffer.deallocate() } }
         let decodeInto = Array(scratch.prefix(decoder.channels))
-        var pending: Int? = startMs > 0 ? startMs : nil
+        let origin = trim?.startMs ?? 0
+        let endFrame = trim.map { Int64((Double($0.length) * outputRate / 1000).rounded()) }
+        var discard = 0
+        var pending: Int? = startMs > 0 || origin > 0 ? startMs : nil
 
         while true {
             condition.lock()
@@ -177,12 +182,17 @@ final class DeckSource: @unchecked Sendable {
             if let target = pending {
                 pending = nil
                 if !decoder.supportsSeek {
+                    if origin > 0 && songFrame == 0 {
+                        discard = Int((Double(origin + target) * outputRate / 1000).rounded())
+                        songFrame = Int64(Double(target) * outputRate / 1000)
+                        continue
+                    }
                     unappliedSeek = true
                     jumpMs.store(Int(Double(songFrame) * 1000 / outputRate), ordering: .relaxed)
                     continue
                 }
                 do {
-                    try decoder.seek(toMs: target)
+                    try decoder.seek(toMs: origin + target)
                 } catch {
                     fail(error)
                     return
@@ -208,7 +218,13 @@ final class DeckSource: @unchecked Sendable {
             }
             let read: Int
             do {
-                read = try decoder.read(into: decodeInto, frames: block)
+                if discard > 0 {
+                    let n = try decoder.read(into: decodeInto, frames: min(discard, block))
+                    if n > 0 { discard -= n; continue }
+                    discard = 0
+                }
+                let remaining = endFrame.map { max(0, min(block, Int($0 - songFrame))) } ?? block
+                read = remaining == 0 ? 0 : try decoder.read(into: decodeInto, frames: remaining)
             } catch {
                 if condition.withLock({ closed }) { return }
                 token.cancel()
@@ -221,7 +237,7 @@ final class DeckSource: @unchecked Sendable {
                 // Never overwrite an authoritative server header or poison duration after
                 // an unapplied seek on a non-seekable decoder.
                 let finalMs = Int(Double(songFrame) * 1000 / outputRate)
-                if finalMs > 0, !unappliedSeek, song.bytes?.serverDurationMs == nil {
+                if trim == nil, finalMs > 0, !unappliedSeek, song.bytes?.serverDurationMs == nil {
                     condition.withLock { _measuredMs = finalMs }
                 }
                 guard waitForChunk() != nil else { return }

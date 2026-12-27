@@ -659,12 +659,13 @@ final class Crossfader {
     /// How long the song is: what the deck measured, or the listed length (corrected where
     /// playing it before found it wrong) for a stream that has not said.
     private func lengthOf(_ deck: Deck, _ item: QueueItem) -> Int {
-        songLengthMs(listedMs: lengths.lengthMs(item.trackId, listedMs: item.durationMs), playerMs: deck.durationMs)
+        player.trim(item)?.length ?? songLengthMs(listedMs: lengths.lengthMs(item.trackId, listedMs: item.durationMs), playerMs: deck.durationMs)
     }
 
     /// How long the next song is: what the spare measured once it holds that song, else the
     /// listed length, corrected where it was found wrong.
     private func nextLengthOf(_ item: QueueItem) -> Int {
+        if let cut = player.personalTrim(item) { return cut.length }
         let listed = lengths.lengthMs(item.trackId, listedMs: item.durationMs)
         let spareMs = loadedFor == entryKey(item) && spare.item.map(entryKey) == entryKey(item) ? spare.durationMs : nil
         return nextSongLengthMs(listedMs: listed, spareMs: spareMs)
@@ -686,6 +687,8 @@ final class Crossfader {
     /// song as soon as it is known, each once per queue entry: from the server's profile of the
     /// song when it has one, else by scouting it.
     private func scoutAhead(_ deck: Deck, _ current: QueueItem, _ next: QueueItem, _ position: Int, _ lengthMs: Int) {
+        let currentCut = player.trim(current)
+        let nextCut = player.personalTrim(next)
         guard let scout, settings.smart else { return }
         let context = player.streamContext()
         let currentEntry = current.entryId ?? current.trackId
@@ -695,7 +698,7 @@ final class Crossfader {
             tail = scouted
             withProfile(current, scouted, { $0.tailAnalysis() }) { [weak self] in
                 let job = scout.read(current, context: context, fromMs: max(0, lengthMs - tailScoutMs), toMs: lengthMs,
-                                     analyze: tailAnalyzer(current.tagTempo)) { analysis in
+                                     origin: currentCut?.startMs ?? 0, analyze: tailAnalyzer(current.tagTempo)) { analysis in
                     guard let self, self.tail === scouted else { return }
                     scouted.analysis = analysis
                     scouted.done = true
@@ -710,7 +713,8 @@ final class Crossfader {
             let scouted = Scouted(nextEntry)
             head = scouted
             withProfile(next, scouted, { $0.headAnalysis() }) { [weak self] in
-                let job = scout.read(next, context: context, fromMs: 0, toMs: headScoutMs, analyze: headAnalyzer(next.tagTempo)) { analysis in
+                let job = scout.read(next, context: context, fromMs: 0, toMs: min(headScoutMs, nextCut?.length ?? headScoutMs),
+                                     origin: nextCut?.startMs ?? 0, analyze: headAnalyzer(next.tagTempo)) { analysis in
                     guard let self, self.head === scouted else { return }
                     scouted.analysis = analysis
                     scouted.done = true
@@ -739,7 +743,7 @@ final class Crossfader {
     /// already here; otherwise, or once the server says it has none, runs `scoutIt`.
     private func withProfile(_ item: QueueItem, _ scouted: Scouted, _ part: @escaping (TransitionProfile) -> SectionAnalysis,
                              _ scoutIt: @escaping () -> Void) {
-        guard let profiles else { return scoutIt() }
+        guard player.trim(item) == nil, let profiles else { return scoutIt() }
         let fill = { (profile: TransitionProfile) in
             scouted.profile = profile
             scouted.analysis = part(profile)
@@ -844,7 +848,7 @@ final class Crossfader {
         spare.pauseAtEndOfSong = false
         spare.startAfterMs = player.deck.startAfterMs
         armIncoming(plan, next)
-        spare.load(player.makeSource(next, startMs: from))
+        spare.load(player.makeSource(next, startMs: from, following: true))
         loadedFor = entryKey(next)
         loadedUri = next.uri
         loadedPlan = plan

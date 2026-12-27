@@ -2,6 +2,8 @@ package app.winters.octo.desktop.pages
 
 import app.winters.octo.design.LocalReduceMotion
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -19,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -46,6 +49,14 @@ import app.winters.octo.design.WholeTxt
 import app.winters.octo.design.artworkRim
 import app.winters.octo.desktop.AppState
 import app.winters.octo.desktop.artistSongs
+import app.winters.octo.catalog.ReleaseGroup
+import app.winters.octo.desktop.library.ArtistLibrary
+import app.winters.octo.desktop.library.ArtistShelf
+import app.winters.octo.desktop.library.guestReleases
+import app.winters.octo.desktop.library.localHighlights
+import app.winters.octo.desktop.library.profileReleases
+import app.winters.octo.desktop.library.profileShelves
+import app.winters.octo.desktop.library.LibraryState
 import app.winters.octo.desktop.library.LocalCovers
 import app.winters.octo.desktop.library.SongColumn
 import app.winters.octo.desktop.library.appearsOn
@@ -61,6 +72,8 @@ import app.winters.octo.desktop.library.shelfAlbumsOf
 import app.winters.octo.desktop.library.sortAlbums
 import app.winters.octo.desktop.nav.Page
 import app.winters.octo.desktop.nav.Visit
+import app.winters.octo.desktop.search.SearchState
+import app.winters.octo.desktop.server.ArtistCatalog
 import app.winters.octo.desktop.server.Connection
 import app.winters.octo.desktop.server.userMessage
 import app.winters.octo.desktop.startArtistRadio
@@ -108,6 +121,11 @@ class ArtistView(
     val similar: List<Artist>,
     val picture: String?,
     val about: String?,
+    val library: ArtistLibrary? = null,
+    val preview: List<Song> = emptyList(),
+    val loading: Boolean = false,
+    val error: String? = null,
+    val retry: () -> Unit = {},
 )
 
 // How many top songs show before "Show all".
@@ -122,9 +140,76 @@ private const val TOP_SHOWN = 5
 @Composable
 fun ArtistPage(app: AppState, visit: Visit, id: String, name: String) {
     val connection = app.connection ?: return
-    val loaded = rememberLoad(connection, id) { loadArtist(connection, id) }
     val list = rememberListState(app.navigator, visit)
-    loaded.show(Modifier.padding(horizontal = PageSide)) { artist -> ArtistBody(app, id, name, artist, list) }
+    if (!connection.artistProfiles) {
+        val loaded = rememberLoad(connection, id) { loadArtist(connection, id) }
+        loaded.show(Modifier.padding(horizontal = PageSide)) { artist -> ArtistBody(app, id, name, artist, list) }
+        return
+    }
+    val store = app.library
+    val libraryState = store?.state?.collectAsState()?.value
+    val index = (libraryState as? LibraryState.Ready)?.index
+    val directory = index?.profiles
+    val participants = directory?.participants(id, name).orEmpty()
+    if (participants.isNotEmpty()) {
+        Column(Modifier.padding(PageSide)) {
+            GroupTitle("Artists on this release")
+            participants.forEach { ref ->
+                TextAction(ref.name, { app.navigator.go(Page.Artist(ref.id, ref.name)) })
+            }
+        }
+        return
+    }
+    val person = remember(directory, id, name) { directory?.resolve(Artist(id, name)) ?: Artist(id, name) }
+    val settings by app.settings.state.collectAsState()
+    val libraryOnly = settings.libraryOnly(app.outsideMusic)
+    key(connection, person.id, libraryOnly) {
+        val local = remember(directory) { directory?.library(person.id) ?: ArtistLibrary(emptyList(), emptyList(), emptyList()) }
+        // An online-only search result can already have playable tracks.
+        // Match by the artist ID, never by words from a song title.
+        val preview = remember {
+            val result = (app.search?.state as? SearchState.Done)?.found
+            if (libraryOnly || result == null) emptyList() else {
+                (result.library.songs + result.outside.songs).filter { song ->
+                    song.artistId == person.id || song.artists.any { it.id == person.id }
+                }.distinctBy { it.id }
+            }
+        }
+        val loader = connection.artistCatalog
+        var catalog by remember {
+            mutableStateOf(if (libraryOnly) ArtistCatalog(loading = false) else loader.peek(person.id) ?: ArtistCatalog())
+        }
+        var attempt by remember { mutableStateOf(0) }
+        LaunchedEffect(attempt) {
+            if (!libraryOnly) loader.load(person.id, person.name) { catalog = it }
+        }
+        val releases = remember(local, catalog.releases) {
+            val guest = local.appearances.mapTo(hashSetOf()) { it.id }
+            profileReleases(local.releases, catalog.releases?.album.orEmpty().filterNot { it.id in guest })
+        }
+        val similar = remember(directory, catalog.info) {
+            catalog.info?.similarArtist.orEmpty()
+                .filter { it.id.isNotBlank() && directory?.participants(it.id, it.name).isNullOrEmpty() }
+                .map { directory?.resolve(it) ?: it }.filterNot { it.id == person.id }.distinctBy { it.id }
+        }
+        val failedRead = (libraryState as? LibraryState.Failed)?.takeIf { libraryOnly }
+        val view = ArtistView(
+            person.name.ifBlank { catalog.releases?.name.orEmpty() },
+            person.coverArt ?: catalog.releases?.coverArt,
+            releases,
+            catalog.popular.orEmpty(),
+            similar,
+            catalog.info?.largeImageUrl?.takeIf(String::isNotBlank),
+            catalog.info?.biography?.let(::cleanBiography),
+            library = local,
+            preview = preview,
+            loading = catalog.loading || (libraryOnly && (libraryState is LibraryState.Idle || libraryState is LibraryState.Loading)),
+            error = failedRead?.message ?: catalog.error,
+        ) {
+            if (failedRead != null) store?.load() else attempt++
+        }
+        ArtistBody(app, person.id, name, view, list)
+    }
 }
 
 private suspend fun loadArtist(connection: Connection, id: String): ArtistView = coroutineScope {
@@ -158,41 +243,81 @@ private fun ArtistBody(app: AppState, id: String, fallbackName: String, artist: 
     val settings by app.settings.state.collectAsState()
     val libraryOnly = settings.libraryOnly(app.outsideMusic)
     val topOutside = rememberOutside(app, artist.top)
-    val top = remember(artist, topOutside, libraryOnly) { librarySongs(artist.top, topOutside, libraryOnly) }
-    val own = remember(artist) { artist.albums.mapTo(HashSet()) { it.id } }
+    val profile = artist.library
+    val popular = remember(artist.top, topOutside, libraryOnly, index, profile != null) {
+        val listed = librarySongs(artist.top, topOutside, libraryOnly)
+        if (profile == null) listed else listed.map { song ->
+            if (song.isExternal) index?.copyOf(song) ?: song else song
+        }
+    }
+    val preview = artist.preview.takeIf { profile?.songs.isNullOrEmpty() }.orEmpty()
+    val top = remember(popular, profile, preview) {
+        if (profile == null) popular else {
+            val local = profile.songs.associateBy { it.id }
+            val ranked = if (popular.size >= 10) emptyList() else localHighlights(profile.songs).ifEmpty { preview }
+            deduplicateArtistSongs(
+                popular.map { local[it.id] ?: it } + ranked,
+                Song::id, Song::title, Song::duration, Song::isExternal,
+            ).take(10)
+        }
+    }
+    val topTitle = when {
+        profile == null -> "Top songs"
+        popular.isEmpty() && preview.isNotEmpty() -> "Songs"
+        popular.isEmpty() -> "In your library"
+        else -> "Popular"
+    }
+    val own = remember(artist.albums) { artist.albums.mapTo(HashSet()) { it.id } }
     // What the page counts and plays (the library's albums, or an online
     // artist's), and what its shelves show (outside albums marked).
     // The library decides whether it knows the artist, not the albums' marks.
-    val known = index?.hasArtist(id) == true
-    val playAlbums = remember(artist, libraryOnly, known) { artistPlayAlbums(artist.albums, libraryOnly, known) }
-    val shelfAlbums = remember(artist, libraryOnly) { shelfAlbumsOf(artist.albums, libraryOnly) }
-    val orderedAlbums = remember(artist) {
+    val known = index?.hasArtist(id) == true || !profile?.songs.isNullOrEmpty()
+    val playAlbums = remember(artist.albums, libraryOnly, known) { artistPlayAlbums(artist.albums, libraryOnly, known) }
+    val shelfAlbums = remember(artist.albums, libraryOnly) { shelfAlbumsOf(artist.albums, libraryOnly) }
+    val orderedAlbums = remember(artist.albums) {
         orderDiscographyAlbums(artist.albums, Album::isExternal, Album::releaseTypes, Album::year)
     }
     val libraryAlbums = remember(orderedAlbums) { orderedAlbums.filterNot { it.isExternal } }
     val onlineAlbums = remember(orderedAlbums) { orderedAlbums.filter { it.isExternal } }
-    val hasLocal = known || libraryAlbums.isNotEmpty()
-    val hasOnline = !libraryOnly && onlineAlbums.isNotEmpty()
+    val hasLocal = if (profile == null) known || libraryAlbums.isNotEmpty() else profile.songs.isNotEmpty()
+    val hasOnline = !libraryOnly && (onlineAlbums.isNotEmpty() || profile != null && popular.any { it.isExternal })
     val hasBothScopes = hasLocal && hasOnline
     var showLibraryOnly by remember(id, libraryOnly) { mutableStateOf(libraryOnly) }
     val effectiveLibraryOnly = libraryOnly || showLibraryOnly
-    val hasPlayableDiscography = playAlbums.isNotEmpty() || (!effectiveLibraryOnly && onlineAlbums.isNotEmpty())
+    val hasPlayableDiscography = playAlbums.isNotEmpty() || (!effectiveLibraryOnly && onlineAlbums.isNotEmpty()) ||
+        profile != null && top.isNotEmpty()
     // Albums by others they are on, from the library's songs, worked out
     // away from the window's thread.
-    val appears by produceState(emptyList<Album>(), index, id) {
-        value = index?.let { withContext(Dispatchers.Default) { appearsOn(it, id, own) } }.orEmpty()
+    val appears by produceState(emptyList<Album>(), index, id, own) {
+        if (profile == null) value = index?.let { withContext(Dispatchers.Default) { appearsOn(it, id, own) } }.orEmpty()
     }
-    val groups = remember(shelfAlbums, appears, known) { artistShelves(shelfAlbums, appears, own, known) }
+    val shelves = remember(shelfAlbums, appears, known, profile, popular, preview, name) {
+        if (profile == null) artistShelves(shelfAlbums, appears, own, known)
+        else profileShelves(shelfAlbums, profile.appearances + guestReleases(Artist(id, name), popular + preview))
+    }
+    val sections = shelves.filterNot { it.key == ReleaseGroup.AppearsOn.name }
+    var releaseFilter by remember(id) { mutableStateOf<String?>(null) }
+    val selected = sections.firstOrNull { it.key == releaseFilter }
+    val groups = if (profile == null || sections.isEmpty()) shelves else {
+        listOf(ArtistShelf("discography", "Discography", selected?.albums ?: shelfAlbums)) +
+            shelves.filter { it.key == ReleaseGroup.AppearsOn.name }
+    }
+    var expanded by remember(id) { mutableStateOf(emptySet<String>()) }
     val scope = rememberCoroutineScope()
     // Local library songs, read once the foot of the page is reached or Play is pressed.
-    var localState by remember(id, libraryOnly) { mutableStateOf<Load<List<Song>>?>(null) }
+    var localState by remember(id, libraryOnly, profile) {
+        mutableStateOf<Load<List<Song>>?>(profile?.let { Load.Ready(it.songs) })
+    }
     // Online discography songs streamed in batches of albums.
-    var onlineSongs by remember(id) { mutableStateOf<List<Song>>(emptyList()) }
-    var onlineLoadedCount by remember(id) { mutableStateOf(0) }
+    val onlineIds = remember(onlineAlbums) { onlineAlbums.map { it.id } }
+    val albumTracks = remember(id, onlineIds) { mutableMapOf<String, List<Song>>() }
+    var onlineSongs by remember(id, onlineIds) { mutableStateOf<List<Song>>(emptyList()) }
+    var onlineLoadedCount by remember(id, onlineIds) { mutableStateOf(0) }
     var onlineTargetCount by remember(id) { mutableStateOf(ARTIST_DISCOGRAPHY_INITIAL_ONLINE_ALBUMS) }
-    var onlineLoading by remember(id) { mutableStateOf(false) }
+    var onlineLoading by remember(id, onlineIds) { mutableStateOf(false) }
     var onlineTriggered by remember(id) { mutableStateOf(false) }
-    var onlineFailed by remember(id) { mutableStateOf<String?>(null) }
+    var onlineFailed by remember(id, onlineIds) { mutableStateOf<String?>(null) }
+    var onlineRetry by remember(id) { mutableStateOf(0) }
 
     suspend fun loadLocalSongs(): List<Song> {
         val ready = localState as? Load.Ready
@@ -210,31 +335,34 @@ private fun ArtistBody(app: AppState, id: String, fallbackName: String, artist: 
     suspend fun loadOnlineUpTo(target: Int): List<Song> {
         val client = app.connection?.client ?: return onlineSongs
         val goal = minOf(target, onlineAlbums.size)
-        if (onlineLoadedCount >= goal) return onlineSongs
+        val pending = onlineIds.take(goal).filterNot(albumTracks::containsKey)
+        if (pending.isEmpty()) return onlineSongs
         onlineLoading = true
         onlineFailed = null
-        var acc = onlineSongs
-        var cursor = onlineLoadedCount
         try {
-            while (cursor < goal) {
-                val end = minOf(cursor + ARTIST_DISCOGRAPHY_BATCH_SIZE, goal)
-                val slice = onlineAlbums.subList(cursor, end)
+            for (batch in pending.chunked(ARTIST_DISCOGRAPHY_BATCH_SIZE)) {
                 val fetched = coroutineScope {
-                    slice.map { album ->
-                        async { runCatching { client.album(album.id).song }.getOrDefault(emptyList()) }
-                    }.awaitAll().flatten()
+                    batch.map { albumId ->
+                        async {
+                            try {
+                                albumId to client.album(albumId).song
+                            } catch (e: SubsonicException) {
+                                if (profile != null) {
+                                    onlineFailed = e.userMessage()
+                                    null
+                                } else albumId to emptyList<Song>()
+                            }
+                        }
+                    }.awaitAll().filterNotNull()
                 }
-                acc = acc + fetched
-                cursor = end
-                onlineSongs = acc
-                onlineLoadedCount = cursor
+                albumTracks.putAll(fetched)
+                onlineSongs = onlineIds.flatMap { albumTracks[it].orEmpty() }
+                onlineLoadedCount = albumTracks.size
             }
-        } catch (e: SubsonicException) {
-            onlineFailed = e.userMessage()
         } finally {
             onlineLoading = false
         }
-        return acc
+        return onlineSongs
     }
 
     fun readAll() {
@@ -253,13 +381,13 @@ private fun ArtistBody(app: AppState, id: String, fallbackName: String, artist: 
         }
     }
 
-    LaunchedEffect(id, onlineTriggered, onlineTargetCount, effectiveLibraryOnly) {
+    LaunchedEffect(id, onlineIds, onlineTriggered, onlineTargetCount, effectiveLibraryOnly, onlineRetry) {
         if (onlineTriggered && !effectiveLibraryOnly && onlineAlbums.isNotEmpty() && onlineLoadedCount < minOf(onlineTargetCount, onlineAlbums.size)) {
             loadOnlineUpTo(onlineTargetCount)
         }
     }
 
-    var topAll by remember(id) { mutableStateOf(false) }
+    var topAll by remember(id) { mutableStateOf(profile != null) }
     var topOrder by remember(id) { mutableStateOf<SortOrder?>(null) }
     var allOrder by remember(id) { mutableStateOf<SortOrder?>(null) }
     var similarAll by remember(id) { mutableStateOf(false) }
@@ -270,12 +398,12 @@ private fun ArtistBody(app: AppState, id: String, fallbackName: String, artist: 
     }
     val localSongs = (localState as? Load.Ready)?.data.orEmpty()
     val playsRev = app.globalPlaysRevision
-    val rawSongs = remember(localSongs, onlineSongs, effectiveLibraryOnly, playsRev) {
+    val rawSongs = remember(localSongs, onlineSongs, effectiveLibraryOnly, playsRev, popular, preview) {
         if (effectiveLibraryOnly) {
             localSongs
         } else {
             deduplicateArtistSongs(
-                localSongs + onlineSongs,
+                localSongs + onlineSongs + if (profile != null) popular + preview else emptyList(),
                 idOf = Song::id,
                 titleOf = Song::title,
                 durationSecOf = Song::duration,
@@ -290,13 +418,17 @@ private fun ArtistBody(app: AppState, id: String, fallbackName: String, artist: 
     HydrateGlobalPlays(app, rawSongs, scope = "artist")
 
     fun playAll(shuffle: Boolean) {
+        if (profile != null && songs.isNotEmpty()) {
+            app.play(songs, shuffle = shuffle)
+            return
+        }
         scope.launch {
             val loaded = try {
                 val loc = loadLocalSongs()
                 if (effectiveLibraryOnly || onlineAlbums.isEmpty()) {
                     loc
                 } else {
-                    val ext = loadOnlineUpTo(onlineTargetCount)
+                    val ext = loadOnlineUpTo(if (profile == null) onlineTargetCount else ARTIST_DISCOGRAPHY_BATCH_SIZE)
                     deduplicateArtistSongs(
                         loc + ext,
                         idOf = Song::id,
@@ -313,9 +445,10 @@ private fun ArtistBody(app: AppState, id: String, fallbackName: String, artist: 
         }
     }
 
-    val songCount = playAlbums.sumOf { it.songCount }
-    val allColumns = remember(app.globalPlays) {
-        if (app.globalPlays) listOf(SongColumn.Number, SongColumn.Title, SongColumn.Album, SongColumn.Year, SongColumn.GlobalPlays, SongColumn.Favourite, SongColumn.Length)
+    val songCount = profile?.songs?.size ?: playAlbums.sumOf { it.songCount }
+    val allColumns = remember(app.globalPlays, profile != null) {
+        if (profile != null) profileColumns(app.globalPlays, year = true)
+        else if (app.globalPlays) listOf(SongColumn.Number, SongColumn.Title, SongColumn.Album, SongColumn.Year, SongColumn.GlobalPlays, SongColumn.Favourite, SongColumn.Length)
         else listOf(SongColumn.Number, SongColumn.Title, SongColumn.Album, SongColumn.Year, SongColumn.Plays, SongColumn.Favourite, SongColumn.Length)
     }
     BoxWithConstraints {
@@ -336,7 +469,7 @@ private fun ArtistBody(app: AppState, id: String, fallbackName: String, artist: 
             empty = {
                 if (hasPlayableDiscography) when {
                     localState is Load.Failed && onlineSongs.isEmpty() -> NextStep("Couldn't read their songs", (localState as Load.Failed).message, "Try again" to { localState = null; readAll() })
-                    onlineFailed != null && songs.isEmpty() -> NextStep("Couldn't read their songs", onlineFailed, "Try again" to { onlineFailed = null; onlineTriggered = false; onlineTriggered = true })
+                    onlineFailed != null && songs.isEmpty() -> NextStep("Couldn't read their songs", onlineFailed, "Try again" to { onlineFailed = null; onlineRetry++ })
                     localState is Load.Ready && !onlineLoading && (effectiveLibraryOnly || onlineLoadedCount >= minOf(onlineTargetCount, onlineAlbums.size)) -> NextStep("No songs by $name", "The server lists no songs on their albums.")
                     else -> {
                         LaunchedEffect(Unit) { readAll() }
@@ -351,6 +484,8 @@ private fun ArtistBody(app: AppState, id: String, fallbackName: String, artist: 
                         item(key = "all-loading-more") {
                             LoadingLine("Loading releases ($onlineLoadedCount/${minOf(onlineTargetCount, onlineAlbums.size)})")
                         }
+                    } else if (!onlineLoading && onlineFailed != null && songs.isNotEmpty()) {
+                        item(key = "retry-releases") { QuietLine(onlineFailed.orEmpty(), "Try again", { onlineRetry++ }) }
                     } else if (!onlineLoading && remaining > 0) {
                         item(key = "all-load-more") {
                             Box(Modifier.padding(vertical = Space.L)) {
@@ -374,21 +509,25 @@ private fun ArtistBody(app: AppState, id: String, fallbackName: String, artist: 
                 EntityHeader(
                     name,
                     picture = { ArtistPicture(name, artist.coverArt, artist.picture, it) },
-                    facts = artistFacts(artist.albums, libraryOnly, known),
+                    facts = if (profile == null) artistFacts(artist.albums, libraryOnly, known) else listOfNotNull(
+                        shelfAlbums.size.takeIf { it > 0 }?.let { Fact(if (it == 1) "1 release" else "$it releases") },
+                        songCount.takeIf { it > 0 }?.let { Fact(if (it == 1) "1 song in library" else "$it songs in library") },
+                    ),
                     control = {
                         JumpLinks(
                             app,
                             buildList {
-                                if (top.isNotEmpty()) add("Top songs" to { jump("top-title") })
+                                if (top.isNotEmpty()) add(topTitle to { jump("top-title") })
                                 // The shelves found online share one link, to the first of them.
                                 groups.filterNot { it.outside }.forEach { shelf -> add(shelf.title to { jump("group-${shelf.key}") }) }
                                 groups.firstOrNull { it.outside }?.let { first -> add("Not in your library" to { jump("group-${first.key}") }) }
                                 if (artist.similar.isNotEmpty()) add("Similar artists" to { jump("similar-title") })
+                                if (profile != null && artist.about != null) add("About" to { jump("about") })
                                 if (hasPlayableDiscography) add("All songs" to { jump("all-title") })
                             },
                         )
                     },
-                    aside = artist.about?.takeIf { besideName }?.let { about -> { Biography(about, beside = true) } },
+                    aside = artist.about?.takeIf { besideName && profile == null }?.let { about -> { Biography(about, beside = true) } },
                 ) {
                     PlayAndShuffle({ playAll(false) }, { playAll(true) }, enabled = hasPlayableDiscography)
                     val starred = app.isArtistStarred(id, index?.artists?.firstOrNull { it.id == id }?.starred)
@@ -410,11 +549,11 @@ private fun ArtistBody(app: AppState, id: String, fallbackName: String, artist: 
                     MoreButton(app, "More for this artist") { close -> ArtistMenu(app, id, name, index?.artists?.firstOrNull { it.id == id }?.starred, close) }
                 }
             }
-            artist.about?.takeIf { !besideName }?.let { about -> page.item("about") { Biography(about) } }
+            artist.about?.takeIf { !besideName && profile == null }?.let { about -> page.item("about") { Biography(about) } }
             if (top.isNotEmpty()) {
                 page.item("top-title") {
                     GroupTitle(
-                        "Top songs",
+                        topTitle,
                         action = when {
                             top.size <= TOP_SHOWN -> null
                             topAll -> "Show fewer"
@@ -432,7 +571,11 @@ private fun ArtistBody(app: AppState, id: String, fallbackName: String, artist: 
                     )
                 }
             }
-            if (groups.isEmpty()) {
+            if (artist.loading && groups.isEmpty()) {
+                page.item("artist-loading") { LoadingLine("Loading releases") }
+            } else if (artist.error != null) {
+                page.item("artist-error") { QuietLine(artist.error, "Try again", artist.retry) }
+            } else if (groups.isEmpty() && (profile == null || top.isEmpty())) {
                 page.item("no-albums") {
                     NextStep(
                         "No albums by $name on this server",
@@ -445,8 +588,32 @@ private fun ArtistBody(app: AppState, id: String, fallbackName: String, artist: 
                 }
             }
             groups.forEach { shelf ->
-                page.item("group-${shelf.key}") { GroupTitle(shelf.title, shelf.albums.size) }
-                page.cards("group-${shelf.key}-cards", shelf.albums, columns) { AlbumCard(app, it, outside = it.isExternal) }
+                val collapse = profile != null && shelf.albums.size > columns
+                val open = shelf.key in expanded
+                page.item("group-${shelf.key}") {
+                    val action = if (!collapse) null else if (open) "Show fewer" else "Show all"
+                    GroupTitle(shelf.title, shelf.albums.size, action) {
+                        expanded = if (open) expanded - shelf.key else expanded + shelf.key
+                    }
+                }
+                if (profile != null && shelf.key == "discography" && sections.size > 1) {
+                    page.item("release-types") {
+                        Row(
+                            Modifier.horizontalScroll(rememberScrollState()).padding(bottom = Space.M),
+                            horizontalArrangement = Arrangement.spacedBy(Space.Xs),
+                        ) {
+                            GlazeCapsule(null, "All", { releaseFilter = null }, lit = selected == null, height = ControlHeight.S)
+                            sections.forEach { section ->
+                                GlazeCapsule(
+                                    null, section.title, { releaseFilter = section.key },
+                                    lit = selected?.key == section.key, height = ControlHeight.S,
+                                )
+                            }
+                        }
+                    }
+                }
+                val shown = if (collapse && !open) shelf.albums.take(columns) else shelf.albums
+                page.cards("group-${shelf.key}-cards", shown, columns) { AlbumCard(app, it, outside = it.isExternal) }
             }
             if (artist.similar.isNotEmpty()) {
                 page.item("similar-title") {
@@ -461,9 +628,17 @@ private fun ArtistBody(app: AppState, id: String, fallbackName: String, artist: 
                 }
                 page.cards("similar", if (similarAll) artist.similar else artist.similar.take(artistColumns), artistColumns) { ArtistCard(app, it) }
             }
+            if (profile != null && artist.about != null) {
+                page.item("about") {
+                    Column {
+                        GroupTitle("About")
+                        Biography(artist.about)
+                    }
+                }
+            }
             if (hasPlayableDiscography) {
                 page.item("all-title") {
-                    LaunchedEffect(id, effectiveLibraryOnly) { readAll() }
+                    LaunchedEffect(id, effectiveLibraryOnly, onlineIds) { readAll() }
                     val shownCount = songs.size.takeIf { it > 0 } ?: if (effectiveLibraryOnly) songCount.takeIf { it > 0 } else null
                     val heading = @Composable {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -529,6 +704,17 @@ internal fun artistFacts(albums: List<Album>, libraryOnly: Boolean, known: Boole
     )
 }
 
+private fun profileColumns(global: Boolean, year: Boolean) = buildList {
+    add(SongColumn.Number)
+    add(SongColumn.Title)
+    add(SongColumn.Artist)
+    add(SongColumn.Album)
+    if (year) add(SongColumn.Year)
+    add(if (global) SongColumn.GlobalPlays else SongColumn.Plays)
+    add(SongColumn.Favourite)
+    add(SongColumn.Length)
+}
+
 // Their most played songs as a small table of their own, as tall as its
 // rows, so the page scrolls past it.
 @Composable
@@ -541,8 +727,9 @@ private fun TopSongs(
 ) {
     val settings by app.settings.state.collectAsState()
     val height = ControlHeight.M + FrameSize.Hairline + rowHeightFor(settings.density) * songs.size
-    val topColumns = remember(app.globalPlays) {
-        if (app.globalPlays) listOf(SongColumn.Number, SongColumn.Title, SongColumn.Album, SongColumn.GlobalPlays, SongColumn.Favourite, SongColumn.Length)
+    val topColumns = remember(app.globalPlays, app.connection?.artistProfiles) {
+        if (app.connection?.artistProfiles == true) profileColumns(app.globalPlays, year = false)
+        else if (app.globalPlays) listOf(SongColumn.Number, SongColumn.Title, SongColumn.Album, SongColumn.GlobalPlays, SongColumn.Favourite, SongColumn.Length)
         else listOf(SongColumn.Number, SongColumn.Title, SongColumn.Album, SongColumn.Plays, SongColumn.Favourite, SongColumn.Length)
     }
     SongTable(

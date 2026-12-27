@@ -698,6 +698,10 @@ suspend fun AppState.artistSongs(id: String): List<Song> {
     // The library decides whether it knows the artist: one with no album of
     // their own plays the songs credited to them, never the online ones.
     val index = library?.index
+    if (connection?.artistProfiles == true && index != null) {
+        val songs = index.profiles.library(id).songs
+        if (songs.isNotEmpty() || libraryOnlyNow) return songs
+    }
     val known = index?.hasArtist(id) == true
     val albums = sortAlbums(artistPlayAlbums(client.artist(id).album, libraryOnlyNow, known), SortList.ArtistAlbums.default)
     if (albums.isEmpty() && index != null && known) return creditedSongs(index, id)

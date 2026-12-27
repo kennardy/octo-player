@@ -29,6 +29,7 @@ data class PlayerState(
     // From 0 to 1.
     val volume: Float = 0.8f,
     val durationMs: Long = 0,
+    val trimStartMs: Long = 0,
     // The output in use, and the ones there are.
     val output: OutputDevice? = null,
     val outputs: List<OutputDevice> = emptyList(),

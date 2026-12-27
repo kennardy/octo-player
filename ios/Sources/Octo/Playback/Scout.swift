@@ -44,7 +44,7 @@ final class Scout: @unchecked Sendable {
 
     /// Reads `item` from `fromMs` to `toMs`, analyses what it heard there, and hands the
     /// analysis (or nil, when it could not) to `done` on the main actor.
-    func read<T: Sendable>(_ item: QueueItem, context: StreamContext, fromMs: Int, toMs: Int,
+    func read<T: Sendable>(_ item: QueueItem, context: StreamContext, fromMs: Int, toMs: Int, origin: Int = 0,
                            analyze: @escaping @Sendable (SectionEnvelope) -> T,
                            done: @escaping @MainActor @Sendable (T?) -> Void) -> Job {
         run({ [weak self] job in
@@ -53,7 +53,7 @@ final class Scout: @unchecked Sendable {
                 job.cancelled || (self?.isReleased ?? true) || Date().timeIntervalSince(started) * 1000 > Double(scoutBudgetMs)
             }
             do {
-                return try Self.decodeSection(item, context: context, fromMs: fromMs, toMs: toMs, job: job, stop: stop).map(analyze)
+                return try Self.decodeSection(item, context: context, fromMs: fromMs, toMs: toMs, origin: origin, job: job, stop: stop).map(analyze)
             } catch is NotSeekable {
                 playbackLog.info("automix: not scouting \(item.title, privacy: .public): the server sends this song only whole")
                 return nil
@@ -86,7 +86,7 @@ final class Scout: @unchecked Sendable {
         workers.cancelAllOperations()
     }
 
-    private static func decodeSection(_ item: QueueItem, context: StreamContext, fromMs: Int, toMs: Int, job: Job,
+    private static func decodeSection(_ item: QueueItem, context: StreamContext, fromMs: Int, toMs: Int, origin: Int, job: Job,
                                       stop: @Sendable () -> Bool) throws -> SectionEnvelope? {
         let token = OpenToken()
         job.token = token
@@ -97,7 +97,7 @@ final class Scout: @unchecked Sendable {
         let decoder = song.decoder
         defer { decoder.close() }
         let rate = decoder.fileSampleRate
-        if fromMs > 0 { try decoder.seek(toMs: fromMs) }
+        if fromMs + origin > 0 { try decoder.seek(toMs: fromMs + origin) }
         let builder = EnvelopeBuilder(sampleRate: Int(rate.rounded()), channels: decoder.channels, startMs: fromMs)
         let block = 4096
         let buffers = (0..<decoder.channels).map { _ in UnsafeMutablePointer<Float>.allocate(capacity: block) }

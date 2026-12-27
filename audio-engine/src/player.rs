@@ -709,7 +709,7 @@ impl Player {
         items
             .into_iter()
             .map(|mut item| match known.remove(&item.id) {
-                Some(e) => {
+                Some(e) if (item.trim_start_ms, item.trim_end_ms) == (e.item.trim_start_ms, e.item.trim_end_ms) => {
                     // The decoder's length stands over the listed one.
                     if let Some(ms) = self.decoded_length(e.key) {
                         item.duration_ms = Some(ms);
@@ -718,7 +718,7 @@ impl Player {
                     }
                     Entry { key: e.key, item, failed: e.failed }
                 }
-                None => self.entry(item),
+                _ => self.entry(item),
             })
             .collect()
     }
@@ -818,7 +818,14 @@ impl Player {
 
     fn open_deck(&self, index: usize, start_secs: f64) -> Deck {
         let entry = &self.queue[index];
-        Deck::open(entry.key, entry.item.source.clone(), start_secs, self.http_for(index))
+        Deck::open_window(
+            entry.key,
+            entry.item.source.clone(),
+            start_secs,
+            self.http_for(index),
+            0.0,
+            crate::deck::Bounds::from_item(&entry.item),
+        )
     }
 
     fn load(&mut self, items: Vec<QueueItem>, start_index: usize, start_ms: u64, play: bool) {
@@ -865,9 +872,14 @@ impl Player {
             reused.is_none() && self.start_after > 0.0 && crate::source::is_remote(&entry.item.source);
         let deck = match reused {
             Some(deck) => deck,
-            None if self.gated => {
-                Deck::open_ahead(key, entry.item.source.clone(), secs, self.http_for(index), self.start_after)
-            }
+            None if self.gated => Deck::open_window(
+                key,
+                entry.item.source.clone(),
+                secs,
+                self.http_for(index),
+                self.start_after,
+                crate::deck::Bounds::from_item(&entry.item),
+            ),
             None => self.open_deck(index, secs),
         };
         self.drop_prepared();
@@ -1206,7 +1218,9 @@ impl Player {
             let part = SectionPart::Tail { secs: TAIL_SECS, len_secs: Some(len as f64 / 1_000.0) };
             let item = &self.queue[index].item;
             let (source, bpm) = (item.source.clone(), item.bpm);
-            self.scouting.a_tail = Some(ScoutJob::start(source, self.http_for(index), part, bpm));
+            self.scouting.a_tail = Some(ScoutJob::start_window(
+                source, self.http_for(index), part, bpm, crate::deck::Bounds::from_item(item),
+            ));
         }
         let next = if self.stop_after_current { None } else { self.following(true) };
         let b_key = next.map(|i| self.queue[i].key).filter(|&k| k != a_key);
@@ -1217,7 +1231,9 @@ impl Player {
                 .map(|i| {
                     let part = SectionPart::Head { secs: HEAD_SECS };
                     let item = &self.queue[i].item;
-                    ScoutJob::start(item.source.clone(), self.http_for(i), part, item.bpm)
+                    ScoutJob::start_window(
+                        item.source.clone(), self.http_for(i), part, item.bpm, crate::deck::Bounds::from_item(item),
+                    )
                 });
         }
         let playing = self.playing;
@@ -1242,7 +1258,11 @@ impl Player {
 
     // The transition profile the app handed over for the queued song at `index`.
     fn profile_at(&self, index: usize) -> Option<&Arc<TransitionProfile>> {
-        self.profiles.get(&self.queue.get(index)?.item.id)
+        let item = &self.queue.get(index)?.item;
+        if item.trim_end_ms.is_some() {
+            return None;
+        }
+        self.profiles.get(&item.id)
     }
 
     // Lines up the next song, for a gapless join or a crossfade.

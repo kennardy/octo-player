@@ -297,6 +297,10 @@ private fun ChooserSection(
         )
     }
 
+    val application = androidx.compose.ui.platform.LocalContext.current.applicationContext as? app.winters.octo.OctoApp
+    if (sheet.options.canReplace && application?.trims?.session != null) {
+        FormNote("Replacing this audio resets personal trims for this file.", side.padding(bottom = 12.dp))
+    }
     sheet.options.roleReason?.takeIf(String::isNotBlank)?.let { reason ->
         FormNote(reason, side.padding(bottom = 12.dp))
     }

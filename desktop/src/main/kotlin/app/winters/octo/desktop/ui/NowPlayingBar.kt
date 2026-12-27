@@ -1,5 +1,8 @@
 package app.winters.octo.desktop.ui
 
+import app.winters.octo.player.TrimMark
+import app.winters.octo.player.trimTime
+
 import app.winters.octo.design.OctoDuration
 import app.winters.octo.design.octoTween
 import app.winters.octo.design.motionScale
@@ -235,7 +238,12 @@ private fun SongZone(app: AppState, song: Song?) {
                         },
                     )
                 }
-                LinkText(song.displayArtist ?: song.artist.orEmpty(), song.artistId) { app.navigator.go(Page.Artist(it, song.artist.orEmpty())) }
+                ArtistLinks(app, song)
+            }
+        }
+        if (song != null) app.trims[song]?.let { cut ->
+            OctoTooltip("Trimmed for you · ${trimTime(cut.startMs)}–${trimTime(cut.endMs)} of ${trimTime(cut.durationMs)}") {
+                TrimMark(OctoColors.TextSecondary)
             }
         }
         // A song found online can't be a favorite; its "+" adds it to the
@@ -472,6 +480,7 @@ internal fun ColumnScope.MoreMenu(app: AppState, close: () -> Unit, compact: Boo
                 enabled = now.current != null,
                 detail = formatLabel(now.format),
             )
+            if (song != null) TrimMenu(app, song, close)
             if (song != null && app.offersSongFixFor(song)) {
                 val label = if (app.listsSongFix) SongFixWords.MENU_ROW else StreamVersionWords.MENU_ROW
                 val icon = if (app.listsSongFix) OctoIcons.Wrench else OctoIcons.LeftRight

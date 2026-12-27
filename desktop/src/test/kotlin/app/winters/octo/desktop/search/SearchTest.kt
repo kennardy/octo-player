@@ -11,6 +11,7 @@ import app.winters.octo.subsonic.Acquisition
 import app.winters.octo.subsonic.OCTO_ACQUISITIONS
 import app.winters.octo.subsonic.Album
 import app.winters.octo.subsonic.Artist
+import app.winters.octo.subsonic.ArtistRef
 import app.winters.octo.subsonic.Playlist
 import app.winters.octo.subsonic.SearchResult
 import app.winters.octo.subsonic.Song
@@ -29,6 +30,36 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SearchTest {
+    @Test
+    fun exactArtistComesFirstBeforeAndAfterServerSearchAndInTheOmnibox() {
+        val group = Artist("group", "21 Savage, Offset & Metro Boomin")
+        val metro = Artist("m", "Metro Boomin")
+        val refs = listOf(ArtistRef("21", "21 Savage"), ArtistRef("o", "Offset"), ArtistRef("m", metro.name))
+        val aliases = (1..15).map { Artist("cover$it", "Metro Boomin tribute $it") }
+        val index = LibraryIndex(
+            listOf(Song("track", "Ghostface Killers", artistId = "21", albumId = "a", artists = refs)),
+            listOf(Album("a", "Without Warning", artist = group.name, artistId = group.id)),
+            listOf(group) + aliases + metro,
+        )
+        val local = localResults(index, metro.name, SearchFilter.All, emptyList(), profiles = true)
+        assertEquals(metro, local.artists.first())
+        assertEquals("track", local.songs.single().id)
+        assertEquals("track", localResults(index, metro.name, SearchFilter.Songs, emptyList(), profiles = true).songs.single().id)
+        assertEquals(group, localResults(index, metro.name, SearchFilter.All, emptyList()).artists.first())
+        for (query in listOf("Metro Boomin", "метро бумен", "Метро Бумин")) {
+            val result = splitResults(
+                SearchResult(artist = listOf(group, metro.copy(id = "web"), metro)),
+                query, SearchFilter.All, emptyList(), index, outsideOn = true, profiles = true,
+            )
+            assertEquals(metro, result.library.artists.first())
+            assertFalse(group in result.library.artists)
+            assertTrue(result.outside.artists.isEmpty())
+            val items = omniSections(query, result, emptyList(), emptyList(), profiles = true).flatMap { it.items }
+            assertEquals(OmniItem.ArtistHit(metro, false), items.first())
+            assertEquals(1, items.count { it == items.first() })
+        }
+    }
+
     private val server = FakeServer()
 
     @After fun stop() = server.close()

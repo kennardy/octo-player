@@ -461,6 +461,7 @@ private struct RowsHeight: Layout {
 /// what goes at its end.
 struct QueueSongRow<Trailing: View>: View {
     let song: Song
+    @Environment(Player.self) private var player
     @ViewBuilder var trailing: Trailing
     @Environment(\.dataServices) private var data
 
@@ -480,7 +481,12 @@ struct QueueSongRow<Trailing: View>: View {
                 BadgedCover(id: song.coverArt, size: 44, radius: 6, external: song.isExternal)
             }
             VStack(alignment: .leading, spacing: 0) {
-                SongTitleLine(song.title, explicit: song.isExplicit, font: .octo(14, .regular), color: .white)
+                HStack(spacing: 5) {
+                    SongTitleLine(song.title, explicit: song.isExplicit, font: .octo(14, .regular), color: .white)
+                    if player.trims[song.id] != nil {
+                        Image(systemName: "scissors").font(.caption2).foregroundStyle(.secondary).accessibilityLabel("Trimmed for you")
+                    }
+                }
                 Text(subtitle)
                     .font(.octoCaption)
                     .foregroundStyle(OctoColor.textMuted)

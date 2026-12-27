@@ -10,6 +10,9 @@ public struct QueueItem: Sendable, Hashable, Codable, Identifiable {
     public var trackId: String
     /// Where the audio is: an `octo-stream://song/...` address, a file, or a station's address.
     public var uri: String
+    /// Only a library download can inherit the trim of the server copy it came from.
+    public var downloadServerId: String?
+    public var downloadSourceId: String?
     /// What the player will receive, for the quality badge.
     public var mimeType: String?
     /// The file's own type, before any transcoding.

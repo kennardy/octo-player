@@ -14,6 +14,84 @@ import org.junit.Test
 
 // What the album, artist, genre and folder pages work out.
 class EntityFactsTest {
+    @Test
+    fun aProfileCombinesOwnAndJointReleasesButOnlyCreditedSongsOnAnotherAlbum() {
+        val metro = ArtistRef("m", "Metro Boomin")
+        val future = ArtistRef("f", "Future")
+        val visitor = ArtistRef("v", "Guest")
+        val joint = Artist("pair", "Future & Metro Boomin")
+        val albums = listOf(
+            Album("solo", "HEROES & VILLAINS", artistId = "m"),
+            Album("joint", "WE DON'T TRUST YOU", artistId = "pair", artist = joint.name),
+            Album("guest", "Other", artistId = "v", artist = "Guest feat. Metro Boomin"),
+        )
+        val songs = listOf(
+            Song("solo", albumId = "solo", artists = listOf(visitor)),
+            Song("joint", albumId = "joint", artists = listOf(future, metro)),
+            Song("guest", albumId = "guest", artists = listOf(visitor, metro)),
+            Song("unrelated", albumId = "guest", artists = listOf(visitor)),
+            Song("single", artistId = "m"),
+        )
+        val directory = LibraryIndex(songs, albums, listOf(joint, Artist("m", metro.name))).profiles
+        assertEquals(listOf(future, metro), directory.participants("pair"))
+        assertEquals(setOf("m", "f", "v"), directory.artists.map { it.id }.toSet())
+        assertEquals("m", directory.resolve(Artist("remote", "METRO BOOMIN")).id)
+        val profile = directory.library("m")
+        assertEquals(setOf("solo", "joint"), profile.releases.map { it.id }.toSet())
+        assertEquals(listOf("guest"), profile.appearances.map { it.id })
+        assertEquals(listOf("guest", "joint", "single", "solo"), profile.songs.map { it.id }.sorted())
+        assertEquals(listOf("joint"), directory.library("f").songs.map { it.id })
+    }
+
+    @Test
+    fun onlyAConfirmedGuestTrackAddsAnOutsideAlbumToAppearances() {
+        val metro = ArtistRef("m", "Metro Boomin")
+        val host = ArtistRef("h", "Host")
+        val track = Song(
+            "track", albumId = "guest", album = "Host album", artists = listOf(host, metro),
+            albumArtists = listOf(host), isExternal = true,
+        )
+        val albums = guestReleases(
+            Artist(metro.id, metro.name),
+            listOf(
+                track, track.copy(id = "again"),
+                track.copy(albumId = "mine", albumArtists = listOf(host, metro)),
+                track.copy(albumId = "other", artists = listOf(host)),
+                track.copy(albumId = "unknown", albumArtists = emptyList()),
+            ),
+        )
+        assertEquals(listOf("guest"), albums.map { it.id })
+        assertTrue(albums.single().isExternal)
+    }
+
+    @Test
+    fun appearancesWithTheSameTitleAsAnUnrelatedReleaseAreKept() {
+        val own = Album("mine", "Live", artistId = "m")
+        val other = Album("theirs", "Live", artistId = "guest")
+        assertEquals(listOf("mine", "theirs"), profileShelves(listOf(own), listOf(other)).flatMap { it.albums }.map { it.id })
+    }
+
+    @Test
+    fun groupNamesAndNamesakesDoNotCollapse() {
+        val band = Artist("band", "Earth, Wind & Fire")
+        val library = LibraryIndex(
+            listOf(Song("s", albumId = "a", artists = listOf(ArtistRef("band", band.name), ArtistRef("wind", "Wind")))),
+            listOf(Album("a", "Record", artistId = "band", artist = band.name)),
+            listOf(band, Artist("one", "Twin"), Artist("two", "Twin")),
+        )
+        assertTrue(library.profiles.contains("band"))
+        assertEquals("online", library.profiles.resolve(Artist("online", "Twin")).id)
+    }
+
+    @Test
+    fun aFullJointReleaseAppearsOnceAndDifferentEditionsSurvive() {
+        val owned = Album("lib", "Without Warning", artist = "21 Savage, Offset & Metro Boomin", songCount = 2)
+        val full = Album("cat", "Without Warning", artist = "Metro Boomin", songCount = 10, isExternal = true)
+        val deluxe = full.copy(id = "deluxe", name = "Without Warning (Deluxe)")
+        assertEquals(setOf("cat", "deluxe"), profileReleases(listOf(owned), listOf(full, deluxe)).map { it.id }.toSet())
+        assertEquals("lib", profileReleases(listOf(owned.copy(songCount = 10)), listOf(full)).single().id)
+    }
+
     private fun flac(id: String, bits: Int = 24, rate: Int = 96_000) = Song(id, suffix = "flac", bitDepth = bits, samplingRate = rate)
 
     @Test

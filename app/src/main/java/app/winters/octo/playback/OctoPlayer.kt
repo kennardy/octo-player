@@ -21,6 +21,7 @@ import androidx.media3.exoplayer.source.MediaSource
 import app.winters.octo.sound.DeckMixer
 import app.winters.octo.sound.DeckSound
 import app.winters.octo.sound.MixListener
+import app.winters.octo.subsonic.TrackTrim
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 
@@ -429,6 +430,9 @@ class OctoPlayer(
         noOpSeekGuess ?: (!deck.playWhenReady && mediaItemIndex == deck.currentMediaItemIndex && positionMs == deck.currentPosition)
 
     override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
+        if (deck.playbackState == Player.STATE_ENDED && originalEntry != null) {
+            finishOriginal(null, repeat = false)
+        }
         val releasing = !noOpSeek(mediaItemIndex, positionMs)
         return edit(releasing) { moving(deck) { super.handleSeek(mediaItemIndex, positionMs, seekCommand) } }
     }
@@ -436,7 +440,11 @@ class OctoPlayer(
     override fun handleSetMediaItems(mediaItems: List<MediaItem>, startIndex: Int, startPositionMs: Long): ListenableFuture<*> =
         edit(releasing = true) {
             mixer?.resetContinuation(slotOf(deck))
-            moving(deck) { super.handleSetMediaItems(stamped(mediaItems), startIndex, startPositionMs) }
+            originalEntry = mediaItems.getOrNull(startIndex)?.entryId?.takeIf { it in originalRequests }
+            val items = stamped(mediaItems)
+            val length = items.getOrNull(startIndex)?.personalLength
+            val position = if (length != null && startPositionMs >= length) 0L else startPositionMs
+            moving(deck) { super.handleSetMediaItems(items, startIndex, position) }
         }
 
     // Songs the listener adds at the end go before any Autoplay songs still
@@ -487,7 +495,7 @@ class OctoPlayer(
     // undo. `runs` are queue positions and the songs that go there, lowest
     // first; `order` is the play order once they are all back.
     override fun putBack(runs: List<Pair<Int, List<MediaItem>>>, order: IntArray) = edit {
-        runs.forEach { (at, items) -> deck.addMediaItems(at, items) }
+        runs.forEach { (at, items) -> deck.addMediaItems(at, items.map(::range)) }
         setPlayOrder(order)
     }
 
@@ -497,6 +505,67 @@ class OctoPlayer(
         edit(releasing = runs.any { current in it }) { runs.forEach { deck.removeMediaItems(it.first, it.last + 1) } }
     }
 
+    internal var trimForItem: ((MediaItem) -> TrackTrim?)? = null
+    private var originalEntry: String? = null
+    private val originalRequests = mutableSetOf<String>()
+
+    // A refused or superseded play cannot leave a future play of this song unclipped.
+    internal suspend fun withOriginalEntry(entry: String, start: suspend () -> PlayAnswer): PlayAnswer {
+        originalRequests.add(entry)
+        try {
+            return start()
+        } finally {
+            originalRequests.remove(entry)
+        }
+    }
+
+    internal fun playOriginal(): Boolean {
+        val item = currentMediaItem ?: return false
+        val entry = item.entryId ?: return false
+        if (trimForItem?.invoke(item) == null) return false
+        originalEntry = entry
+        return reloadFresh(entry, preservePosition = false, wasPlayingOverride = true, replacementItem = item) {}
+    }
+
+    private fun range(item: MediaItem): MediaItem {
+        val lookup = trimForItem ?: return item
+        val trim = lookup(item)?.takeUnless { originalEntry != null && item.entryId == originalEntry }
+        return item.personalRange(trim)
+    }
+
+    internal fun finishOriginal(entry: String?, repeat: Boolean) {
+        if (originalEntry != null && (entry != originalEntry || repeat)) {
+            originalEntry = null
+            refreshTrims()
+        }
+    }
+
+    internal fun refreshTrims() {
+        whenNotBlending {
+            val updates = (0 until deck.mediaItemCount).mapNotNull { i ->
+                val item = deck.getMediaItemAt(i)
+                val next = range(item)
+                if (next !== item) i to next else null
+            }
+            if (updates.isEmpty()) return@whenNotBlending
+            val current = deck.currentMediaItemIndex
+            val replacement = updates.firstOrNull { it.first == current }?.second
+            val position = if (!deck.playWhenReady && deck.currentMediaItem?.personalLength == null &&
+                deck.currentPosition < (replacement?.personalLength ?: 0L)) deck.currentPosition else 0L
+            edit(releasing = replacement != null) {
+                if (replacement != null) mixer?.resetContinuation(slotOf(deck))
+                moving(deck) {
+                    for ((i, next) in updates) {
+                        fader.forgetEntry(next.entryId ?: next.mediaId)
+                        deck.replaceMediaItem(i, next)
+                    }
+                    if (replacement != null) deck.seekTo(current, position)
+                }
+            }
+            invalidateState()
+        }
+    }
+
     // Each song gets a queue entry id as it goes in, unless it has one, and
     // a server song carries it in its address too, so every request of its
     // play names the play (see Streams). An id given out here carries this
@@ -504,7 +573,7 @@ class OctoPlayer(
     // outlive the app, so a number counted again from 0 next run must never
     // name an old play.
     private fun stamped(items: List<MediaItem>): List<MediaItem> =
-        items.map { (if (it.entryId != null) it else it.withEntry("q:$QUEUE_RUN:${nextEntry++}")).withPlayEntry() }
+        items.map { range((if (it.entryId != null) it else it.withEntry("q:$QUEUE_RUN:${nextEntry++}")).withPlayEntry()) }
 
     // Taking out the song on screen lets the deck's output go; clearing the
     // queue also means nothing on the deck goes on by song time.

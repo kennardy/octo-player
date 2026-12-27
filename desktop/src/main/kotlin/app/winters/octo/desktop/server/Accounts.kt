@@ -105,6 +105,9 @@ class Connection(
     // The addresses the sign-in page headers among `headers` may go to.
     val gatewayOrigins: Set<String> = emptySet(),
 ) {
+    val artistProfiles get() = supports("octoArtistProfile")
+    internal val artistCatalog by lazy { ArtistCatalogLoader(this) }
+
     fun supports(name: String, version: Int = 1): Boolean = "$name:$version" in server.extensions
 
     // Octo lists its own extensions; anything else is a plain Subsonic

@@ -44,7 +44,7 @@ import app.winters.octo.desktop.nav.Page
 import app.winters.octo.desktop.nav.Visit
 import app.winters.octo.desktop.ui.AlbumMenu
 import app.winters.octo.desktop.ui.HydrateGlobalPlays
-import app.winters.octo.desktop.ui.LinkText
+import app.winters.octo.desktop.ui.ArtistLinks
 import app.winters.octo.desktop.ui.PageSide
 import app.winters.octo.desktop.ui.SongTable
 import app.winters.octo.desktop.ui.rememberOutside
@@ -157,7 +157,7 @@ fun AlbumPage(app: AppState, visit: Visit, id: String) {
                         album.name,
                         picture = { modifier -> AlbumArt(app, album, modifier, online = !inLibrary) },
                         // No line at all for an album with no artist, rather than an empty one.
-                        subtitle = artistName?.takeIf(String::isNotBlank)?.let { name -> { LinkText(name, album.artistId) { app.navigator.go(Page.Artist(it, album.artist)) } } },
+                        subtitle = artistName.takeIf(String::isNotBlank)?.let { name -> { ArtistLinks(app, name, album.artistId, album.artist) } },
                         facts = albumFacts(app, album, songs.size, songs.sumOf { it.duration }, format),
                         control = share?.let {
                             {

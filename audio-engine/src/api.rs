@@ -97,6 +97,11 @@ pub struct QueueItem {
     /// The library's length, used until the file says.
     #[uniffi(default)]
     pub duration_ms: Option<u64>,
+    /// Absolute, half-open boundaries in the source. The public playback clock starts at zero.
+    #[uniffi(default)]
+    pub trim_start_ms: Option<u64>,
+    #[uniffi(default)]
+    pub trim_end_ms: Option<u64>,
     /// Loudness values the source keeps, for streams that lose their tags.
     #[uniffi(default)]
     pub replay_gain: Option<ReplayGainInfo>,

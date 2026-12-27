@@ -82,7 +82,7 @@ fun LyricsView(app: AppState, modifier: Modifier = Modifier, textColor: Color = 
                 val screenLead = remember { screenLeadMs(screenRefreshHz()) }
                 val device = player.playingOn?.id
                 val outputOffset = outputTimingOf(device?.let { settings.lyrics.outputOffsets[it] }, bluetooth).ms + screenLead
-                val offset = settings.lyrics.offsets[song.id] ?: 0L
+                val offset = (settings.lyrics.offsets[song.id] ?: 0L) - player.trimStartMs
                 when {
                     lyrics.instrumental -> Quiet("Instrumental", textColor)
                     lyrics.synced -> FlowingLyrics(

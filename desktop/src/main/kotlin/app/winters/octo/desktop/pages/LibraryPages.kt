@@ -154,7 +154,8 @@ fun RecentlyAddedPage(app: AppState, visit: Visit) {
 fun ArtistsPage(app: AppState, visit: Visit) {
     val grid = rememberGridState(app.navigator, visit)
     WithLibrary(app) { index ->
-        val artists = remember(index) { sortedByName(index.artists) { it.name } }
+        val profiles = app.connection?.artistProfiles == true
+        val artists = remember(index, profiles) { sortedByName(if (profiles) index.profiles.artists else index.artists) { it.name } }
         LazyVerticalGrid(GridCells.Adaptive(GridCard), Modifier.scrollbar(grid, LocalBottomRoom.current), state = grid, contentPadding = pagePadding(LocalBottomRoom.current)) {
             header { PageTitle("Artists", detail = countText(artists.size, "artist")) }
             if (artists.isEmpty()) header { NothingHere("No artists yet", "Once your server has music, every artist shows here.") }

@@ -337,6 +337,7 @@ class AppState(
     // online is asked about; what it lists loses what this computer kept of
     // its old file.
     val versions = StreamVersionFeed(scope, settings, { connection }) { plan -> streamVersionsDropped(plan) }
+    val trims = DesktopTrims(this, listeningRoot)
 
     val songFix = SongFixWatcher(
         scope = scope,
@@ -852,7 +853,7 @@ class AppState(
 
     // A song's real length in whole seconds, once playing it found its
     // listing wrong; null while the listing stands.
-    fun realSeconds(song: Song): Int? = realLengths[song.id]?.let { ((it + 500) / 1_000).toInt() }
+    fun realSeconds(song: Song): Int? = (trims[song]?.length ?: realLengths[song.id])?.let { ((it + 500) / 1_000).toInt() }
 
     // The start's second look at what the restored server offers (see
     // refreshExtensions), while it runs or once it is done.
@@ -904,7 +905,7 @@ class AppState(
     // The window came back: what the server offers is read again, at most
     // once a minute, counted from the last read sent, so a change to its
     // Outside music shows without signing in again. The pages are read
-    // afresh only when the mode changed; another change to the list is
+    // afresh when the mode or artist indexing changed; another change is
     // kept. Answers the read, or null when none was sent (`nowMs` is the
     // clock, for tests).
     fun refreshOnReturn(nowMs: Long = System.currentTimeMillis()): Job? {
@@ -914,8 +915,9 @@ class AppState(
         return scope.launch {
             val fresh = accounts.refreshExtensions(asked) ?: return@launch
             if (connection !== asked) return@launch
-            if (fresh.outsideMusic == asked.outsideMusic) {
+            if (fresh.outsideMusic == asked.outsideMusic && fresh.artistProfiles == asked.artistProfiles) {
                 connection = fresh
+                trims.follow(fresh)
                 return@launch
             }
             useConnection(fresh)
@@ -1141,7 +1143,7 @@ class AppState(
     )
 
     private fun viewsOf(connection: Connection): ServerViews {
-        val store = LibraryStore(connection.client, scope, connection.server.name)
+        val store = LibraryStore(connection.client, scope, connection.server.name, artistProfiles = connection.artistProfiles)
         return ServerViews(
             store,
             if (connection.acquires) {
@@ -1250,6 +1252,7 @@ class AppState(
 
     private fun show(connection: Connection, views: ServerViews) {
         this.connection = connection
+        trims.follow(connection)
         library = views.library
         fetches = views.fetches
         upgrades = views.upgrades
@@ -1375,6 +1378,7 @@ class AppState(
         together {
             signInForm = form
             connection = null
+            trims.follow(null)
             library = null
             fetches = null
             upgrades = null
@@ -1857,7 +1861,7 @@ class AppState(
     // The window's keyboard shortcuts. `typing`: a text field has the keyboard.
     fun perform(shortcut: Shortcut, typing: Boolean = false): Boolean {
         when (shortcut) {
-            Shortcut.PlayPause -> player.togglePlay()
+            Shortcut.PlayPause -> if (trims.togglePreview?.invoke() != true) player.togglePlay()
             // A live station has no place to move to.
             Shortcut.SeekBack -> if (player.state.value.live == null) player.seekTo(player.positionMs() - SEEK_STEP_MS) else return false
             Shortcut.SeekForward -> if (player.state.value.live == null) player.seekTo(player.positionMs() + SEEK_STEP_MS) else return false

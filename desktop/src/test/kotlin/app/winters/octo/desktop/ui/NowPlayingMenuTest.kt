@@ -15,6 +15,9 @@ import androidx.compose.ui.unit.Density
 import app.winters.octo.design.PopupLayer
 import app.winters.octo.desktop.AppState
 import app.winters.octo.desktop.FakeServer
+import app.winters.octo.desktop.audio.EnginePlayer
+import app.winters.octo.desktop.audio.FakeEngine
+import app.winters.octo.desktop.audio.SongAddress
 import app.winters.octo.desktop.player.DesktopPlayer
 import app.winters.octo.desktop.player.SilentPlayer
 import app.winters.octo.desktop.secrets.SessionOnlySecrets
@@ -90,7 +93,11 @@ class NowPlayingMenuTest {
         repeat(3) { render() }
     }
 
-    private fun app(playlists: String = """"playlists":{"playlist":[]}"""): AppState {
+    private fun app(
+        playlists: String = """"playlists":{"playlist":[]}""",
+        playback: DesktopPlayer = player,
+        extensions: List<String> = emptyList(),
+    ): AppState {
         server.answer("getAlbumList2", """"albumList2":{"album":[]}""")
         server.answer("getArtists", """"artists":{"index":[]}""")
         server.answer("getPlaylists", playlists)
@@ -103,9 +110,9 @@ class NowPlayingMenuTest {
             http,
             scope,
             DesktopOs.Windows,
-            player,
+            playback,
             OnlineLyrics(http, server.address.toHttpUrl()),
-            restored = server.connection(),
+            restored = server.connection(extensions),
         )
     }
 
@@ -125,6 +132,42 @@ class NowPlayingMenuTest {
 
     private fun ImageComposeScene.row(label: String) =
         node { it.config.getOrNull(SemanticsProperties.Text)?.joinToString { t -> t.text } == label }
+
+    @Test
+    fun trimStaysOpenAfterTheWaveformAndPlayButtonAreDrawn() {
+        server.answer("getTrackTrims", """"trackTrims":{"entry":[]}""")
+        server.answer("getTrackTrim", """"trackTrim":{"id":"a","fileRevision":"rev","durationMs":20000,"startMs":0,"endMs":20000,"peaks":[40,90],"rms":[100,400]}""")
+        val playback = EnginePlayer(FakeEngine(), { SongAddress("a.wav") })
+        val app = app(playback = playback, extensions = listOf("octoTrackTrim:1"))
+        playback.play(listOf(Song("a", "Nightcall", duration = 20)))
+        val scene = scene(app)
+        try {
+            scene.more()
+            scene.click(scene.row("Trim song…")!!.boundsInRoot.center)
+            waitFor {
+                scene.render().close()
+                scene.node { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Song waveform") == true } != null
+            }
+            repeat(3) { scene.render().close() }
+            assertTrue(app.popups.open)
+            fun control(label: String) = scene.node {
+                it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(label) == true
+            }
+            val wave = control("Song waveform")!!.boundsInRoot
+            scene.click(Offset(wave.left + wave.width * .4f, wave.center.y))
+            scene.click(control("End 0.1 seconds earlier")!!.boundsInRoot.center)
+            assertTrue(scene.row("0:08.0") != null)
+            assertTrue(scene.row("0:19.9") != null)
+            assertTrue(control("Play selection") != null)
+            assertTrue(playback.state.value.playing)
+            scene.click(scene.row("Cancel")!!.boundsInRoot.center)
+            assertFalse(app.popups.open)
+            assertFalse("setTrackTrim" in server.endpoints())
+        } finally {
+            scene.close()
+            playback.close()
+        }
+    }
 
     @Test
     fun startRadioPlaysTheSongThenSongsLikeIt() {

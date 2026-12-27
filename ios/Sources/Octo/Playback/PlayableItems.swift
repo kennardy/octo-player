@@ -139,6 +139,11 @@ struct PlayableItems {
             bpm: songBpm(chosen, copies), genre: track.genre.isEmpty ? nil : track.genre, loudness: storedLoudness(chosen, copies),
             source: source, isFind: false)
         item.song = songOf(track, id: track.id)
+        if let download, uri == downloadCopy?.uri, context.sourceId == download.sourceId,
+           session.extensions.contains("octoTrackTrim:1") {
+            item.downloadServerId = download.serverId
+            item.downloadSourceId = download.sourceId
+        }
         return item
     }
 

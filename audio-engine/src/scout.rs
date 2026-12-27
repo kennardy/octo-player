@@ -49,6 +49,17 @@ pub fn scout_section(
     cancel: &AtomicBool,
     sink: &mut dyn PcmSink,
 ) -> Result<(), Failure> {
+    scout_window(source, http, part, cancel, sink, crate::deck::Bounds::default())
+}
+
+fn scout_window(
+    source: &str,
+    http: HttpOptions,
+    part: SectionPart,
+    cancel: &AtomicBool,
+    sink: &mut dyn PcmSink,
+    bounds: crate::deck::Bounds,
+) -> Result<(), Failure> {
     if cancel.load(Ordering::Acquire) {
         return Err(Failure::new(ErrorKind::Other, "cancelled"));
     }
@@ -74,8 +85,10 @@ pub fn scout_section(
             ((len - secs).max(0.0), secs.min(len))
         }
     };
-    let start = if from > 0.0 { decoder.seek(from)? } else { 0.0 };
-    sink.begin(start, rate);
+    let absolute = bounds.start + from;
+    let start = if absolute > 0.0 { decoder.seek(absolute)? } else { 0.0 };
+    sink.begin((start - bounds.start).max(0.0), rate);
+    let secs = bounds.end.map_or(secs, |end| secs.min((end - start).max(0.0)));
     let wanted = (secs * rate as f64).round() as usize;
     let mut done = 0;
     let mut block = Vec::new();
@@ -114,7 +127,14 @@ pub struct ScoutJob {
 impl ScoutJob {
     /// Starts decoding `part` of `source` and analyzing it. `tag_bpm` is the
     /// song's tempo from its tags, when it has one.
-    pub fn start(source: String, mut http: HttpOptions, part: SectionPart, tag_bpm: Option<f64>) -> ScoutJob {
+    pub fn start(source: String, http: HttpOptions, part: SectionPart, tag_bpm: Option<f64>) -> ScoutJob {
+        Self::start_window(source, http, part, tag_bpm, crate::deck::Bounds::default())
+    }
+
+    pub fn start_window(
+        source: String, mut http: HttpOptions, part: SectionPart,
+        tag_bpm: Option<f64>, bounds: crate::deck::Bounds,
+    ) -> ScoutJob {
         let cancel = Arc::new(AtomicBool::new(false));
         http.cancel = Some(cancel.clone());
         let http = scout_http(http);
@@ -129,7 +149,7 @@ impl ScoutJob {
                 SectionPart::Tail { .. } => SectionKind::Tail,
             };
             let mut analyzer = SectionAnalyzer::new(kind, tag_bpm);
-            let outcome = scout_section(&source, http, part, &c, &mut analyzer).and_then(|_| {
+            let outcome = scout_window(&source, http, part, &c, &mut analyzer, bounds).and_then(|_| {
                 analyzer.finish().ok_or_else(|| Failure::new(ErrorKind::Other, "the section had no sound"))
             });
             if let Err(f) = &outcome
@@ -211,6 +231,27 @@ mod tests {
         let samples: Vec<i16> =
             (0..frames).flat_map(|n| [(n % 30_000) as i16, -((n % 30_000) as i16) / 2]).collect();
         write_flac(path, rate, 2, &samples, &[]);
+    }
+
+    #[test]
+    fn automix_reads_the_selected_audio_in_personal_time() {
+        let dir = temp_dir();
+        let path = dir.join("cut.flac");
+        ramp(&path, 48_000, 48_000 * 5);
+        let source = path.to_string_lossy();
+        let bounds = crate::deck::Bounds { start: 1.0, end: Some(3.0) };
+        for (part, local, frames) in [
+            (SectionPart::Head { secs: 8.0 }, 0.0, 96_000),
+            (SectionPart::Tail { secs: 0.5, len_secs: Some(2.0) }, 1.5, 24_000),
+        ] {
+            let mut sink = Collect::default();
+            scout_window(&source, HttpOptions::default(), part, &AtomicBool::new(false), &mut sink, bounds)
+                .unwrap();
+            assert_eq!(sink.mono.len(), frames);
+            assert!((sink.start - local).abs() < 1e-9);
+            let first = ((1.0 + local) * 48_000.0) as usize % 30_000;
+            assert!((sink.mono[0] - first as f32 / (4.0 * 32768.0)).abs() < 1e-6);
+        }
     }
 
     #[test]

@@ -220,6 +220,7 @@ extension VerticalAlignment {
 /// doing.
 struct PlayerTitleBlock: View {
     let song: Song
+    @Environment(Player.self) private var player
     let ink: Color
     let accent: Color
     let openArtist: (() -> Void)?
@@ -231,6 +232,9 @@ struct PlayerTitleBlock: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 PlayerMarquee(text: song.title, font: .octo(24, .bold, .title1), color: ink, scroll: !calm)
+                if player.trims[song.id] != nil {
+                    Image(systemName: "scissors").font(.caption).foregroundStyle(ink.opacity(0.65)).accessibilityLabel("Trimmed for you")
+                }
                 if song.isExplicit {
                     ExplicitMark(size: 14, color: accent).fixedSize()
                 }

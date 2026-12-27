@@ -1167,6 +1167,7 @@ private fun TitleBlock(now: NowPlaying, calm: Boolean, onOpenArtist: (String) ->
             SongTitle(
                 song.title.orEmpty(),
                 explicit = song.explicit,
+                trimmed = app.winters.octo.playback.personalTrim(song.trackId.orEmpty()) != null,
                 style = TitleStyle,
                 color = LocalContentColor.current,
                 markColor = accentInk,

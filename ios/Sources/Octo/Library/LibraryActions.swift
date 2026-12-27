@@ -35,6 +35,8 @@ final class LibraryActions {
     /// The song whose info sheet is open.
     var info: InfoRequest?
     var songFix: FixRequest?
+    var trimEditor: TrimTarget?
+    var trimRevision = 0
     @ObservationIgnored private var pendingSongFix: FixRequest?
     @ObservationIgnored private var pendingManualPick: PendingManualPick?
     @ObservationIgnored private var activeSongFixes: [SongFixKey: ActiveSongFix] = [:]
@@ -1370,6 +1372,14 @@ struct LibraryPresenter: ViewModifier {
     func body(content: Content) -> some View {
         @Bindable var actions = actions
         return content
+            .task(id: "\(session.activeId ?? ""):\(session.generation):\(session.extensions.contains("octoTrackTrim:1"))") {
+                await actions.followTrims()
+            }
+            .sheet(item: $actions.trimEditor) { target in
+                TrimSheet(target: target)
+                    .presentationDetents([.height(640), .large])
+                    .presentationDragIndicator(.visible)
+            }
             .task(id: library.stamp(.library, .playlists, .ratings)) {
                 actions.forgetAlbumFacts()
                 await actions.state.refreshCaches()

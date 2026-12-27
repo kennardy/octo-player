@@ -1,5 +1,8 @@
 package app.winters.octo.desktop.ui
 
+import app.winters.octo.player.TrimMark
+import app.winters.octo.player.trimTime
+
 import androidx.compose.ui.unit.dp
 import app.winters.octo.design.LocalReduceMotion
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -925,6 +928,11 @@ private fun SongCell(
             MarkedTitle(song, DesktopType.tableTitle, Modifier.weight(1f, fill = false)) { title ->
                 CutTxt(song.title, DesktopType.tableTitle, if (failed != null) muted else OctoColors.TextPrimary, title)
             }
+            app.trims[song]?.let { cut ->
+                OctoTooltip("Trimmed for you · ${trimTime(cut.startMs)}–${trimTime(cut.endMs)} of ${trimTime(cut.durationMs)}") {
+                    TrimMark(OctoColors.TextSecondary)
+                }
+            }
             if (heartInTitle && (!outside || app.instantHearts) && app.isStarred(song)) {
                 Glyph(OctoIcons.Liked, size = IconSize.Inline - Space.Xxs, tint = OctoColors.TextSecondary, exact = true)
             }
@@ -938,7 +946,7 @@ private fun SongCell(
                 OctoTooltip(upgradeHint(upgrade)) { ProgressRing(upgrade.fraction, size = IconSize.Inline - Space.Xxs) }
             }
         }
-        SongColumn.Artist -> LinkText(song.displayArtist ?: song.artist.orEmpty(), song.artistId) { app.navigator.go(Page.Artist(it, song.artist.orEmpty())) }
+        SongColumn.Artist -> ArtistLinks(app, song)
         SongColumn.Album -> LinkText(song.album.orEmpty(), song.albumId) { app.navigator.go(Page.Album(it)) }
         SongColumn.Genre -> {
             val genre = (song.genres.firstOrNull() ?: song.genre).orEmpty()

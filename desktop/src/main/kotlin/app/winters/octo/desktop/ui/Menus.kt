@@ -101,7 +101,7 @@ import app.winters.octo.ui.upgrade.findHigherQualityQuestion
 import app.winters.octo.versions.StreamVersionWords
 import kotlinx.coroutines.launch
 
-private enum class MenuPage { Main, Playlists, Rate, Move }
+private enum class MenuPage { Main, Playlists, Rate, Move, Artists }
 
 // The menu for songs: one, or everything picked in a table. Its rows and
 // groups come from songMenuActions; `place` says where it was opened, for
@@ -123,6 +123,9 @@ fun ColumnScope.SongMenu(
     var start by remember { mutableStateOf<Playlist?>(null) }
     if (songs.isEmpty()) return
     val one = songs.singleOrNull()
+    val artists = if (app.connection?.artistProfiles == true && one != null) {
+        one.artists.filter { it.id.isNotBlank() && it.name.isNotBlank() }.distinctBy { it.id }
+    } else emptyList()
     val inPlaylist = place as? SongPlace.Playlist
     when (page) {
         MenuPage.Main -> {
@@ -244,9 +247,16 @@ fun ColumnScope.SongMenu(
                             detail = if (songs.size > 1) "${upgradable.size}" else null,
                         )
                         SongAction.GoToAlbum -> MenuRow(label, { one?.albumId?.let { app.navigator.go(Page.Album(it)) }; close() }, OctoIcons.Album, enabled = !one?.albumId.isNullOrEmpty())
-                        SongAction.GoToArtist -> MenuRow(label, { one?.artistId?.let { app.navigator.go(Page.Artist(it, one.artist.orEmpty())) }; close() }, OctoIcons.Artist, enabled = !one?.artistId.isNullOrEmpty())
+                        SongAction.GoToArtist -> if (artists.size > 1) {
+                            MenuRow(label, { page = MenuPage.Artists }, OctoIcons.Artist, more = true)
+                        } else {
+                            MenuRow(label, { one?.artistId?.let { app.navigator.go(Page.Artist(it, one.artist.orEmpty())) }; close() }, OctoIcons.Artist, enabled = !one?.artistId.isNullOrEmpty())
+                        }
                         SongAction.ShowInFolder -> MenuRow(label, { one?.parent?.let { app.navigator.go(Page.Folder(it, "", focus = one.id)) }; close() }, OctoIcons.Folder)
-                        SongAction.Details -> MenuRow(label, { app.showInfo(one); close() }, OctoIcons.Info)
+                        SongAction.Details -> {
+                            MenuRow(label, { app.showInfo(one); close() }, OctoIcons.Info)
+                            if (one != null) TrimMenu(app, one, close)
+                        }
                         SongAction.FixSong -> MenuRow(label, {
                             close()
                             if (one != null) {
@@ -292,6 +302,12 @@ fun ColumnScope.SongMenu(
         MenuPage.Playlists -> PlaylistChooser(app, { songs }, close, start = start, forFind = app.playlistSongs && songs.any { it.isExternal }) {
             start = null
             page = MenuPage.Main
+        }
+        MenuPage.Artists -> {
+            MenuBack("Go to artist") { page = MenuPage.Main }
+            artists.forEach { ref ->
+                MenuRow(ref.name, { app.navigator.go(Page.Artist(ref.id, ref.name)); close() }, OctoIcons.Artist)
+            }
         }
         MenuPage.Rate -> RateMenu(sharedRating(songs.map(app::ratingOf)), { app.setRating(songs, it); close() }) { page = MenuPage.Main }
         MenuPage.Move -> if (inPlaylist != null) MoveMenu(app, inPlaylist, close) { page = MenuPage.Main }

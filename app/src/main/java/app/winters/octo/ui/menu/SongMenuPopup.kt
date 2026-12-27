@@ -109,6 +109,7 @@ fun SongMenuHost(
     val phoneFiles = rememberPhoneFiles()
     // Over the bottom bar and under every menu, as the bar it stands in for.
     SelectionBarHost(state.selectionBar, phoneFiles)
+    vm.trims.edit?.let { (id, title) -> TrimSheet(vm, id, title) }
     val open = state.trackId != null
     GlassPopup(
         visible = open,
@@ -162,7 +163,8 @@ fun SongMenuHost(
         val back: () -> Unit = { state.pages.back() }
         PopupPager(state.pages) { page, _ ->
             when (page) {
-                SongPage.Actions -> SongActionsPage(state, song, shareId, fixRequest, vm, phoneFiles, onOpen, sheets)
+                SongPage.Actions -> SongActionsPage(state, song, shareId, fixRequest, vm, phoneFiles, onOpen, sheets,
+                    serverSongId?.takeIf { vm.trims.session != null && (!isFindTrack || isOwnedFind) && !isRadio(trackId) })
                 SongPage.AddToPlaylist -> PlaylistPickerPage(listOf(trackId), onBack = back, onDone = state::close, vm = sheets)
                 SongPage.AddToLastPlaylist -> {
                     val recent by sheets.recentIds.collectAsStateWithLifecycle()
@@ -210,6 +212,7 @@ private fun SongActionsPage(
     phoneFiles: PhoneFileActions,
     onOpen: (NavKey) -> Unit,
     sheets: PlaylistSheetsViewModel,
+    trimId: String?,
 ) {
     val trackId = song.id
     // The playlist added to last, while it is still there.
@@ -386,7 +389,21 @@ private fun SongActionsPage(
                 SongAction.DeleteFromDisk -> GlassMenuAction(OctoIcons.Delete, DELETE_FROM_DISK, destructive = true, opensPage = true, onClick = {
                     state.pages.open(SongPage.DeleteFromDisk)
                 })
-                SongAction.Info -> GlassMenuAction(OctoIcons.Info, "Song info", opensPage = true, onClick = { state.pages.open(SongPage.Info) })
+                SongAction.Info -> {
+                    GlassMenuAction(OctoIcons.Info, "Song info", opensPage = true, onClick = { state.pages.open(SongPage.Info) })
+                    if (trimId != null) {
+                        val trims by vm.trims.rows.collectAsStateWithLifecycle()
+                        val active = trimId in trims
+                        GlassMenuAction(OctoIcons.AudioQuality, if (active) "Edit trim…" else "Trim song…", onClick = {
+                            state.close()
+                            vm.trims.edit = trimId to song.title
+                        })
+                        if (active) GlassMenuAction(OctoIcons.Play, "Play original once", onClick = {
+                            state.close()
+                            vm.playback.playOriginal(trackId)
+                        })
+                    }
+                }
                 SongAction.FixSong -> GlassMenuAction(OctoIcons.AudioQuality, SongFixWords.MENU_ROW, opensPage = true, onClick = {
                     state.close()
                     fixRequest?.let { req -> state.openFix(req.copy(entryId = vm.playingEntry(trackId))) }

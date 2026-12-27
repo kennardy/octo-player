@@ -64,11 +64,11 @@ class Scout(private val sources: DataSource.Factory, private val extractors: Ext
     // Reads `uri` from `fromMs` to `toMs`, analyses what it heard there,
     // and hands the analysis (or null, when it could not) to `done` on the
     // main thread.
-    fun <T : Any> read(uri: Uri, fromMs: Long, toMs: Long, analyze: (SectionEnvelope) -> T, done: (T?) -> Unit): Job =
+    fun <T : Any> read(uri: Uri, fromMs: Long, toMs: Long, analyze: (SectionEnvelope) -> T, origin: Long = 0, done: (T?) -> Unit): Job =
         run({ cancelled ->
             val started = SystemClock.elapsedRealtime()
             try {
-                decodeSection(uri, fromMs, toMs) { cancelled() || released || SystemClock.elapsedRealtime() - started > SCOUT_BUDGET_MS }?.let(analyze)
+                decodeSection(uri, fromMs + origin, toMs + origin, origin) { cancelled() || released || SystemClock.elapsedRealtime() - started > SCOUT_BUDGET_MS }?.let(analyze)
             } catch (e: NotSeekable) {
                 Log.i("Octo", "automix: not scouting ${uri.lastPathSegment}: ${e.message}")
                 null
@@ -100,7 +100,7 @@ class Scout(private val sources: DataSource.Factory, private val extractors: Ext
         worker.shutdownNow()
     }
 
-    private fun decodeSection(uri: Uri, fromMs: Long, toMs: Long, stop: () -> Boolean): SectionEnvelope? {
+    private fun decodeSection(uri: Uri, fromMs: Long, toMs: Long, origin: Long, stop: () -> Boolean): SectionEnvelope? {
         val extractor = MediaExtractorCompat(extractors, sources)
         try {
             extractor.setDataSource(uri, 0)
@@ -110,7 +110,7 @@ class Scout(private val sources: DataSource.Factory, private val extractors: Ext
             extractor.selectTrack(track)
             val format = extractor.getTrackFormat(track)
             if (fromMs > 0) extractor.seekTo(fromMs * 1_000, MediaExtractorCompat.SEEK_TO_PREVIOUS_SYNC)
-            val stretch = Stretch(fromMs, toMs)
+            val stretch = Stretch(fromMs, toMs, origin)
             // ALAC goes through Octo's own decoder, as it does when it plays.
             if (format.getString(MediaFormat.KEY_MIME) == MimeTypes.AUDIO_ALAC) {
                 readAlac(extractor, format, stretch, stop)
@@ -219,7 +219,7 @@ class Scout(private val sources: DataSource.Factory, private val extractors: Ext
 
 // Collects a stretch's decoded sound, from `fromMs` to `toMs`, into its
 // envelope.
-private class Stretch(private val fromMs: Long, private val toMs: Long) {
+private class Stretch(private val fromMs: Long, private val toMs: Long, private val origin: Long) {
     private var builder: EnvelopeBuilder? = null
 
     val started: Boolean get() = builder != null
@@ -230,9 +230,10 @@ private class Stretch(private val fromMs: Long, private val toMs: Long) {
         val frames = count / max(1, channels)
         // Frames before the stretch (a seek lands on the frame before) are left out.
         val skip = if (startMs < fromMs) ((fromMs - startMs) * rate / 1_000).toInt().coerceAtMost(frames) else 0
-        if (frames > skip) {
-            val b = builder ?: EnvelopeBuilder(rate, channels, max(fromMs.toDouble(), startMs).toLong()).also { builder = it }
-            b.push(samples, skip * channels, (frames - skip) * channels)
+        val end = ((toMs - startMs) * rate / 1_000).toInt().coerceIn(0, frames)
+        if (end > skip) {
+            val b = builder ?: EnvelopeBuilder(rate, channels, max(fromMs.toDouble(), startMs).toLong() - origin).also { builder = it }
+            b.push(samples, skip * channels, (end - skip) * channels)
         }
         val endMs = startMs + frames * 1_000.0 / rate
         return endMs >= toMs

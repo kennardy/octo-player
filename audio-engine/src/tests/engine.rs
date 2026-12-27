@@ -127,6 +127,8 @@ fn item(id: &str, path: &Path) -> QueueItem {
         album_id: None,
         album_order: None,
         duration_ms: None,
+        trim_start_ms: None,
+        trim_end_ms: None,
         replay_gain: None,
         headers: Vec::new(),
         secure_headers: Vec::new(),

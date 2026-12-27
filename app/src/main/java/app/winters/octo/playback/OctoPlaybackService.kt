@@ -163,6 +163,7 @@ private val carPackages = carApps + "com.android.bluetooth"
 class OctoPlaybackService : MediaLibraryService() {
     @Inject lateinit var playable: PlayableSongs
     @Inject lateinit var streams: Streams
+    @Inject lateinit var trims: AndroidTrims
     @Inject lateinit var likes: LikeStore
     @Inject lateinit var queue: QueueStore
     @Inject lateinit var legacy: LegacyQueues
@@ -319,6 +320,18 @@ class OctoPlaybackService : MediaLibraryService() {
         val scout = Scout(streams.scoutSourceFactory(), streams.extractors())
         profiles = ServerProfiles(scope) { (sessions.state.value as? SessionState.SignedIn)?.session }
         local = OctoPlayer(this, deck(0), deck(1), sounds::get, scout, profiles, realLengths, mixer)
+        local.trimForItem = trims::forItem
+        scope.launch { trims.rows.collect { local.refreshTrims() } }
+        local.addListener(object : Player.Listener {
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                scope.launch {
+                    kotlinx.coroutines.yield()
+                    if (local.currentKey == mediaItem?.entryId) {
+                        local.finishOriginal(mediaItem?.entryId, reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT)
+                    }
+                }
+            }
+        })
         relay.to = local.mixListener
         // A blend's start and end change what plays, for the version drops.
         local.onPlayingChanged = ::tellPlaying
@@ -772,7 +785,7 @@ class OctoPlaybackService : MediaLibraryService() {
     private fun sessionCommands() = ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
         .add(LIKE).add(DOWNLOAD).add(CLOSE).add(STOP).add(SHUFFLE).add(REPEAT).add(PLAY_FROM_SEARCH).add(START_RADIO).add(PLAY_NEXT_ITEM)
         .add(PLAY_LIST).add(ADD_NEXT).add(ADD_LAST).add(PLAY_ENTRY).add(MOVE_ENTRY).add(REMOVE_ENTRIES).add(RESTART_FRESH)
-        .add(RELOAD_FIXED_SONG)
+        .add(RELOAD_FIXED_SONG).add(PLAY_ORIGINAL)
         .add(RETUNE_RADIO).add(SAVE_RADIO_DEFAULT).add(APPLY_GLOBAL_RADIO)
         .build()
 
@@ -808,6 +821,7 @@ class OctoPlaybackService : MediaLibraryService() {
     private fun learnLength(ended: Boolean = false) {
         if (player.isRemote || player.isCurrentMediaItemLive) return
         val item = player.currentMediaItem ?: return
+        if (item.personalLength != null) return
         val listed = item.mediaMetadata.durationMs ?: 0
         val serverMs = item.localConfiguration?.uri?.toString()?.let(::parseStreamUri)?.let(streams::serverDurationMs)
         val playerMs = if (ended) {
@@ -1576,6 +1590,23 @@ class OctoPlaybackService : MediaLibraryService() {
                     SessionResult(SessionResult.RESULT_SUCCESS, addedExtras(added))
                 }
                 PLAY_ENTRY -> window.playEntry(args.getLong(ARG_ENTRY))
+                PLAY_ORIGINAL -> {
+                    if (controller.packageName != packageName) {
+                        return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
+                    }
+                    return scope.future {
+                        restored.await()
+                        val track = args.getString(ARG_SONG_ID)
+                        if (track.isNullOrBlank() || trims.session == null) return@future SessionResult(SessionError.ERROR_BAD_VALUE)
+                        if (!player.isRemote && local.currentMediaItem?.mediaId == track && local.playOriginal()) {
+                            return@future SessionResult(SessionResult.RESULT_SUCCESS)
+                        }
+                        val list = queue.claimList()
+                        val request = PlayRequest(ListSpec.Ids(listOf(track)), ListStart.At(0, 0), token = list)
+                        val answer = local.withOriginalEntry(entryKey(entryOf(list, 0))) { window.play(request) }
+                        SessionResult(SessionResult.RESULT_SUCCESS, answerExtras(answer))
+                    }
+                }
                 MOVE_ENTRY -> window.moveEntry(args.getLong(ARG_ENTRY), args.getLong(ARG_BEFORE, 0).takeIf { it != 0L })
                 REMOVE_ENTRIES -> {
                     val list = args.getLong(ARG_LIST, 0)

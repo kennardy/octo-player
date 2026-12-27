@@ -253,6 +253,18 @@ struct SongMenuItems<Extras: View>: View {
             item(deleteFromDiskWords, .delete, role: .destructive) { actions.askDeleteFromDisk([track]) }
         case .info:
             item("Song info", .info) { actions.showInfo(subject, entryId: entryId, overArt: overArt) }
+            if actions.session.extensions.contains("octoTrackTrim:1"), !track.isFound,
+               let id = track.serverSongId ?? actions.state.data.controls.knownShareableSongId(track.id) {
+                let active = actions.player.trims[id] != nil
+                Button(active ? "Edit trim…" : "Trim song…", systemImage: "scissors") {
+                    actions.trimEditor = TrimTarget(id: id, title: track.title)
+                }
+                if active {
+                    Button("Play original once", systemImage: "play") {
+                        Task { await actions.player.playOriginal(queued) }
+                    }
+                }
+            }
         case .fixSong:
             Button(SongFixWords.menuRow, systemImage: "wrench.and.screwdriver") {
                 let activeEntry = entryId ?? (actions.player.current?.id == song.id || actions.player.currentItem?.trackId == track.id ? actions.player.currentItem?.entryId : nil)

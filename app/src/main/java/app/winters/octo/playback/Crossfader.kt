@@ -723,12 +723,13 @@ internal class Crossfader(
     // has not said.
     private fun lengthOf(deck: ExoPlayer): Long {
         val item = deck.currentMediaItem ?: return 0
-        return songLengthMs(lengths.lengthMs(item.mediaId, item.mediaMetadata.durationMs ?: 0), deck.duration)
+        return item.personalLength ?: songLengthMs(lengths.lengthMs(item.mediaId, item.mediaMetadata.durationMs ?: 0), deck.duration)
     }
 
     // How long the next song is: what the spare measured once it holds that
     // song, else the listed length, corrected where it was found wrong.
     private fun nextLengthOf(item: MediaItem, index: Int): Long {
+        item.personalLength?.let { return it }
         val listed = lengths.lengthMs(item.mediaId, item.mediaMetadata.durationMs ?: 0)
         val spareMs = if (loadedFor == index && spare.currentMediaItem?.mediaId == item.mediaId) spare.duration else C.TIME_UNSET
         return nextSongLengthMs(listed, spareMs.takeIf { it != C.TIME_UNSET })
@@ -762,7 +763,8 @@ internal class Crossfader(
                     scouted.done = true
                 } else {
                     lateinit var job: Scout.Job
-                    job = scout.read(uri, max(0L, lengthMs - TAIL_SCOUT_MS), lengthMs, tailAnalyzer(current.mediaMetadata.tagBpm())) { analysis ->
+                    job = scout.read(uri, max(0L, lengthMs - TAIL_SCOUT_MS), lengthMs, tailAnalyzer(current.mediaMetadata.tagBpm()),
+                        origin = if (current.personalLength != null) current.clippingConfiguration.startPositionMs else 0L) { analysis ->
                         if (tail === scouted && scouted.job === job) {
                             scouted.analysis = analysis
                             scouted.done = true
@@ -784,7 +786,8 @@ internal class Crossfader(
                     scouted.done = true
                 } else {
                     lateinit var job: Scout.Job
-                    job = scout.read(uri, 0, AUTOMIX_HEAD_MS, headAnalyzer(next.mediaMetadata.tagBpm())) { analysis ->
+                    job = scout.read(uri, 0, minOf(AUTOMIX_HEAD_MS, next.personalLength ?: Long.MAX_VALUE), headAnalyzer(next.mediaMetadata.tagBpm()),
+                        origin = if (next.personalLength != null) next.clippingConfiguration.startPositionMs else 0L) { analysis ->
                         if (head === scouted && scouted.job === job) {
                             scouted.analysis = analysis
                             scouted.done = true
@@ -818,6 +821,7 @@ internal class Crossfader(
     // at once when it is already here; otherwise, or once the server says it
     // has none, runs `scoutIt`.
     private fun withProfile(item: MediaItem, scouted: Scouted, part: (TransitionProfile) -> SectionAnalysis, scoutIt: () -> Unit) {
+        if (item.personalLength != null) return scoutIt()
         val source = profiles ?: return scoutIt()
         val fill = { profile: TransitionProfile ->
             scouted.profile = profile

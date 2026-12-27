@@ -108,16 +108,28 @@ sealed interface OnlinePhase {
 // The library's results from the library as last read, while the server is
 // asked: a song, album or artist whose words hold every word typed, in the
 // library's order. The same kinds and caps as the server's answer.
-fun localResults(index: LibraryIndex, query: String, filter: SearchFilter, playlists: List<Playlist>): LibraryResults {
+fun localResults(index: LibraryIndex, query: String, filter: SearchFilter, playlists: List<Playlist>, profiles: Boolean = false): LibraryResults {
     val caps = searchCaps(filter)
     val words = searchKey(query).split(' ').filter(String::isNotEmpty)
     fun matches(vararg texts: String?): Boolean {
         val all = searchKey(texts.filterNotNull().joinToString(" "))
         return words.all(all::contains)
     }
-    val artists = if (caps.artists > 0) index.artists.filter { matches(it.name) } else emptyList()
+    val artists = when {
+        caps.artists == 0 -> emptyList()
+        profiles -> profileMatches(index, query)
+        else -> index.artists.filter { matches(it.name) }
+    }
     val albums = if (caps.albums > 0) index.albums.filter { matches(it.name, it.artist) } else emptyList()
-    val songs = if (caps.songs > 0) index.songs.filter { matches(it.title, it.artist, it.album) } else emptyList()
+    val artistIds = when {
+        !profiles || caps.songs == 0 -> emptySet()
+        caps.artists == 0 -> profileMatches(index, query).mapTo(hashSetOf()) { it.id }
+        else -> artists.mapTo(hashSetOf()) { it.id }
+    }
+    val songs = if (caps.songs > 0) index.songs.filter {
+        matches(it.title, it.artist, it.album) ||
+            profiles && (it.artistId in artistIds || it.artists.any { ref -> ref.id in artistIds })
+    } else emptyList()
     val key = searchKey(query)
     val named = if (caps.playlists > 0) playlists.filter { searchKey(it.name).contains(key) } else emptyList()
     return LibraryResults(
@@ -171,6 +183,7 @@ fun splitResults(
     // Whether the answer marks anything as outside; for the answer as it
     // came, before what was found online is taken out of it.
     marked: Boolean = sent.song.any { it.isExternal } || sent.album.any { it.isExternal },
+    profiles: Boolean = false,
 ): SearchFound {
     if (hideOutside) {
         // Songs are told apart even where they would otherwise count as the
@@ -181,7 +194,7 @@ fun splitResults(
             album = if (telling) sent.album else sent.album.filterNot { it.isExternal },
             song = sent.song.filterNot { if (marked) it.isExternal else isOutsideSong(it, index, canFetch = true) },
         )
-        return splitResults(kept, query, filter, playlists, index, outsideOn, marked = marked).copy(outside = OutsideResults())
+        return splitResults(kept, query, filter, playlists, index, outsideOn, marked = marked, profiles = profiles).copy(outside = OutsideResults())
     }
     val caps = searchCaps(filter)
     val telling = outsideOn && index != null
@@ -201,7 +214,20 @@ fun splitResults(
     val albums = (libraryAlbums + namesakes.values.filterNotNull() + unnamed.filter { shares[it] == AlbumShare.Whole }).distinctBy { it.id }
     val partAlbums = unnamed.filter { shares[it] == AlbumShare.Part }
     val outsideAlbums = unnamed.filter { shares[it] == null || shares[it] == AlbumShare.None }
-    val (artists, outsideArtists) = if (telling) sent.artist.partition { index.hasArtist(it.id) } else sent.artist to emptyList()
+    val candidates = if (profiles && caps.artists > 0) {
+        val directory = index?.profiles
+        val remote = sent.artist.filter { directory?.participants(it.id, it.name).isNullOrEmpty() }
+            .map { directory?.resolve(it) ?: it }
+        val matches = if (index == null) emptyList() else profileMatches(index, query)
+        val ranked = (matches + remote).distinctBy { it.id }.sortedBy { artistRank(query, it.name) }
+        // Some catalogues append unrelated suggestions after a direct hit.
+        if (ranked.firstOrNull()?.let { artistRank(query, it.name) <= 1 } == true) {
+            ranked.filter { artistRank(query, it.name) < 4 }
+        } else ranked
+    } else sent.artist
+    val (artists, outsideArtists) = if (telling) candidates.partition {
+        index.hasArtist(it.id) || profiles && index.profiles.contains(it.id)
+    } else candidates to emptyList()
     val key = searchKey(query)
     val named = if (caps.playlists > 0) playlists.filter { searchKey(it.name).contains(key) } else emptyList()
     return SearchFound(
@@ -290,7 +316,7 @@ class SearchModel(
         // The library as last read answers at once, with the server's finds
         // still to come; with no library read yet, the page waits for the
         // server.
-        val local = index()?.let { localResults(it, query, filter, playlists()) }
+        val local = index()?.let { localResults(it, query, filter, playlists(), profiles = connection.artistProfiles) }
         state = if (local != null) SearchState.Done(SearchFound(local, OutsideResults()), if (online) OnlinePhase.Looking else OnlinePhase.Done) else SearchState.Looking
         job = scope.launch {
             if (pause) delay(SEARCH_AFTER_MS)
@@ -312,7 +338,9 @@ class SearchModel(
                 return@launch
             }
             val shown = (state as? SearchState.Done)?.found?.library
-            state = SearchState.Done(split(sent, query, filter).let { it.copy(library = it.library.inOrderOf(shown)) }.also { tops.follow(query, it, filter) })
+            val found = split(sent, query, filter).ordered(shown, query)
+            state = SearchState.Done(found)
+            if (!connection.artistProfiles || !libraryOnly()) tops.follow(query, found, filter)
             // Music the server took in since the library was read is taken
             // in now; once it is, the same answer is split again, so it
             // lists as the library's everywhere.
@@ -320,9 +348,24 @@ class SearchModel(
             val arriving = arriving(sent, { index.hasSong(it.id) }, { index.hasAlbum(it.id) }, findsOnline = connection.acquires)
             if (!arriving.isEmpty && takeIn(arriving)) {
                 val before = (state as? SearchState.Done)?.found?.library
-                state = SearchState.Done(split(sent, query, filter).let { it.copy(library = it.library.inOrderOf(before)) })
+                state = SearchState.Done(split(sent, query, filter).ordered(before, query))
             }
         }
+    }
+
+    private fun SearchFound.ordered(shown: LibraryResults?, query: String): SearchFound {
+        val fresh = library.inOrderOf(shown)
+        if (!connection.artistProfiles) return copy(library = fresh)
+        val cap = searchCaps(filter).songs
+        val candidates = if (filter == SearchFilter.Songs) index()?.let { profileMatches(it, query) }.orEmpty() else fresh.artists
+        val exact = candidates.filter { artistRank(query, it.name) <= 1 }.mapTo(hashSetOf()) { it.id }
+        val credited = shown?.songs.orEmpty().filter { it.artistId in exact || it.artists.any { ref -> ref.id in exact } }
+        val songs = (fresh.songs + credited).distinctBy { it.id }
+        return copy(library = fresh.copy(
+            artists = fresh.artists.sortedBy { artistRank(query, it.name) },
+            songs = songs.take(cap),
+            moreSongs = fresh.moreSongs || (exact.isNotEmpty() && shown?.moreSongs == true) || songs.size > cap,
+        ))
     }
 
     suspend fun search(query: String, filter: SearchFilter): SearchFound = split(ask(query, filter), query, filter)
@@ -342,5 +385,5 @@ class SearchModel(
     }
 
     private fun split(sent: SearchResult, query: String, filter: SearchFilter): SearchFound =
-        splitResults(sent, query, filter, playlists(), index(), connection.acquires, hideOutside = libraryOnly())
+        splitResults(sent, query, filter, playlists(), index(), connection.acquires, hideOutside = libraryOnly(), profiles = connection.artistProfiles)
 }

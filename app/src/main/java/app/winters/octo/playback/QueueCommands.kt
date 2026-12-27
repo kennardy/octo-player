@@ -10,6 +10,7 @@ internal val PLAY_LIST = SessionCommand("app.winters.octo.PLAY_LIST", Bundle.EMP
 internal val ADD_NEXT = SessionCommand("app.winters.octo.ADD_NEXT", Bundle.EMPTY)
 internal val ADD_LAST = SessionCommand("app.winters.octo.ADD_LAST", Bundle.EMPTY)
 internal val PLAY_ENTRY = SessionCommand("app.winters.octo.PLAY_ENTRY", Bundle.EMPTY)
+internal val PLAY_ORIGINAL = SessionCommand("app.winters.octo.PLAY_ORIGINAL", Bundle.EMPTY)
 internal val MOVE_ENTRY = SessionCommand("app.winters.octo.MOVE_ENTRY", Bundle.EMPTY)
 internal val REMOVE_ENTRIES = SessionCommand("app.winters.octo.REMOVE_ENTRIES", Bundle.EMPTY)
 

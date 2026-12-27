@@ -56,6 +56,8 @@ fn queue_item(id: String, source: String) -> QueueItem {
         bpm: Some(120.0),
         live: false,
         hls: false,
+        trim_start_ms: None,
+        trim_end_ms: None,
     }
 }
 

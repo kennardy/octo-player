@@ -317,6 +317,22 @@ class SubsonicClient(
     // One song, by its id on the server.
     suspend fun song(id: String): Song = get("getSong", mapOf("id" to id), "song", Song.serializer())
 
+    suspend fun trackTrims(): TrackTrims = get("getTrackTrims", key = "trackTrims", serializer = TrackTrims.serializer())
+
+    suspend fun trackTrim(id: String): TrackTrim =
+        get("getTrackTrim", mapOf("id" to id), "trackTrim", TrackTrim.serializer()).also {
+            require(it.id == id && it.valid)
+        }
+
+    suspend fun saveTrim(trim: TrackTrim): TrackTrim {
+        require(trim.valid)
+        val answer = postForm("setTrackTrim", listOf(
+            "id" to trim.id, "fileRevision" to trim.fileRevision,
+            "startMs" to trim.startMs.toString(), "endMs" to trim.endMs.toString(),
+        ))
+        return decode(answer, "trackTrim", TrackTrim.serializer(), null)
+    }
+
     suspend fun user(username: String): User =
         get("getUser", mapOf("username" to username), "user", User.serializer())
 

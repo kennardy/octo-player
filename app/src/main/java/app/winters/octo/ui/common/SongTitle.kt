@@ -26,11 +26,13 @@ fun SongTitle(
     markColor: Color = OctoColors.TextMuted,
     titleModifier: Modifier = Modifier,
     overflow: TextOverflow = TextOverflow.Ellipsis,
+    trimmed: Boolean = false,
     leading: (@Composable () -> Unit)? = null,
 ) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         leading?.invoke()
         Text(title, style = style, color = color, maxLines = 1, overflow = overflow, modifier = Modifier.weight(1f, fill = false).then(titleModifier))
         if (explicit) ExplicitMark(Modifier.padding(start = ExplicitMarkGap), markColor)
+        if (trimmed) app.winters.octo.player.TrimMark(markColor, Modifier.padding(start = ExplicitMarkGap))
     }
 }

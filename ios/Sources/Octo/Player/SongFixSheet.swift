@@ -312,6 +312,9 @@ struct SongFixSheet: View {
                 }
             }
 
+            if options.canReplace && session.extensions.contains("octoTrackTrim:1") {
+                Text("Replacing this audio resets personal trims for this file.").font(.footnote).foregroundStyle(.secondary)
+            }
             if !options.canReplace, let reason = nonEmpty(options.roleReason) {
                 Section {
                     FormNote(.info, reason)

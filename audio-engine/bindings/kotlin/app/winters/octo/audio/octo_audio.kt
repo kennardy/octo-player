@@ -4855,6 +4855,11 @@ data class QueueItem (
     val `durationMs`: kotlin.ULong? = null 
     , 
     /**
+     * Absolute, half-open boundaries in the source. The public playback clock starts at zero.
+     */
+    val `trimStartMs`: kotlin.ULong? = null,
+    val `trimEndMs`: kotlin.ULong? = null,
+    /**
      * Loudness values the source keeps, for streams that lose their tags.
      */
     val `replayGain`: ReplayGainInfo? = null 
@@ -4913,6 +4918,8 @@ public object FfiConverterTypeQueueItem: FfiConverterRustBuffer<QueueItem> {
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalInt.read(buf),
             FfiConverterOptionalULong.read(buf),
+            FfiConverterOptionalULong.read(buf),
+            FfiConverterOptionalULong.read(buf),
             FfiConverterOptionalTypeReplayGainInfo.read(buf),
             FfiConverterSequenceTypeHttpHeader.read(buf),
             FfiConverterSequenceTypeHttpHeader.read(buf),
@@ -4929,6 +4936,8 @@ public object FfiConverterTypeQueueItem: FfiConverterRustBuffer<QueueItem> {
             FfiConverterOptionalString.allocationSize(value.`albumId`) +
             FfiConverterOptionalInt.allocationSize(value.`albumOrder`) +
             FfiConverterOptionalULong.allocationSize(value.`durationMs`) +
+            FfiConverterOptionalULong.allocationSize(value.`trimStartMs`) +
+            FfiConverterOptionalULong.allocationSize(value.`trimEndMs`) +
             FfiConverterOptionalTypeReplayGainInfo.allocationSize(value.`replayGain`) +
             FfiConverterSequenceTypeHttpHeader.allocationSize(value.`headers`) +
             FfiConverterSequenceTypeHttpHeader.allocationSize(value.`secureHeaders`) +
@@ -4944,6 +4953,8 @@ public object FfiConverterTypeQueueItem: FfiConverterRustBuffer<QueueItem> {
             FfiConverterOptionalString.write(value.`albumId`, buf)
             FfiConverterOptionalInt.write(value.`albumOrder`, buf)
             FfiConverterOptionalULong.write(value.`durationMs`, buf)
+            FfiConverterOptionalULong.write(value.`trimStartMs`, buf)
+            FfiConverterOptionalULong.write(value.`trimEndMs`, buf)
             FfiConverterOptionalTypeReplayGainInfo.write(value.`replayGain`, buf)
             FfiConverterSequenceTypeHttpHeader.write(value.`headers`, buf)
             FfiConverterSequenceTypeHttpHeader.write(value.`secureHeaders`, buf)

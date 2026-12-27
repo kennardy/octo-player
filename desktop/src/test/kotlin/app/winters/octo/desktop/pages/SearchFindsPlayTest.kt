@@ -117,6 +117,49 @@ class SearchFindsPlayTest {
         }
     }
 
+    @Test
+    fun artistOpenedByAnOnlineIdPlaysTheJointAndGuestTracksInLibraryOnlyMode() {
+        val credit = """[{"id":"f","name":"Future"},{"id":"m","name":"Metro Boomin"}]"""
+        server.answer("getAlbumList2", """"albumList2":{"album":[
+            {"id":"a","artistId":"pair","artist":"Future & Metro Boomin","name":"Together"},
+            {"id":"b","artistId":"f","artist":"Future","name":"Other"}]}""")
+        server.answer("getArtists", """"artists":{"index":[{"name":"M","artist":[
+            {"id":"pair","name":"Future & Metro Boomin"},{"id":"m","name":"Metro Boomin"}]}]}""")
+        server.answer("getPlaylists", """"playlists":{"playlist":[]}""")
+        server.answer("search3", """"searchResult3":{"song":[
+            {"id":"joint","title":"Together","artistId":"f","albumId":"a","artists":$credit},
+            {"id":"guest","title":"Guest","artistId":"f","albumId":"b","artists":$credit},
+            {"id":"solo","title":"Solo","artistId":"f","albumId":"b"}]}""")
+        val settings = SettingsStore(File(temp.root, "settings.json"), 0)
+        settings.update { it.copy(libraryOnlyChoice = true) }
+        val http = OkHttpClient()
+        val app = AppState(
+            settings, Accounts(settings, SessionOnlySecrets(), http), http, scope, DesktopOs.Mac, player,
+            OnlineLyrics(http, server.address.toHttpUrl()),
+            restored = server.connection(listOf("octoArtistProfile:1", "octoAcquisitions:1")),
+        )
+        waitFor { app.library?.index != null }
+        val scene = ImageComposeScene(1200, 900, Density(1f)) {
+            ArtistPage(app, Visit(0, Page.Artist("web", "Metro Boomin"), null), "web", "Metro Boomin")
+        }
+        try {
+            repeat(3) { scene.render() }
+            val guest = scene.semanticsOwners.firstNotNullOf { find(it.unmergedRootSemanticsNode, "Guest") }
+            val spot = guest.boundsInRoot.center
+            scene.sendPointerEvent(PointerEventType.Enter, spot)
+            repeat(2) {
+                scene.sendPointerEvent(PointerEventType.Press, spot, buttons = PointerButtons(isPrimaryPressed = true))
+                scene.sendPointerEvent(PointerEventType.Release, spot)
+                scene.render()
+            }
+            assertEquals(listOf(listOf("joint", "guest")), plays)
+            assertEquals("guest", silent.state.value.current?.song?.id)
+            assertTrue(server.endpoints().none { it in setOf("getArtist", "getTopSongs", "getArtistInfo2") })
+        } finally {
+            scene.close()
+        }
+    }
+
     // Songs found online are rows of the same song table as the library's:
     // a click picks one, as in every table, and plays nothing.
     @Test

@@ -52,6 +52,7 @@ class LibraryIndex(val songs: List<Song>, val albums: List<Album>, val artists: 
     private val songIds = songs.mapTo(HashSet()) { it.id }
     private val albumIds = albums.mapTo(HashSet()) { it.id }
     private val artistIds = artists.mapTo(HashSet()) { it.id }
+    val profiles by lazy { ArtistProfiles(this) }
     private val byTitle = TitleIndex(songs, { it.title }, { it.artist.orEmpty() })
     private val byIsrc = IsrcIndex(songs) { it.isrc }
 
@@ -197,9 +198,15 @@ class LibraryStore(
     private val client: SubsonicClient? = null,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
     private val server: String = "",
+    private val artistProfiles: Boolean = false,
 ) {
-    constructor(client: SubsonicClient, parent: CoroutineScope, server: String = "") :
-        this({ onProgress -> client.readLibrary(onProgress = onProgress) }, parent, client, server = server)
+    constructor(client: SubsonicClient, parent: CoroutineScope, server: String = "", artistProfiles: Boolean = false) :
+        this({ onProgress -> client.readLibrary(onProgress = onProgress) }, parent, client, server = server, artistProfiles = artistProfiles)
+
+    private fun prepared(index: LibraryIndex): LibraryIndex {
+        if (artistProfiles) index.profiles
+        return index
+    }
 
     private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
 
@@ -250,7 +257,7 @@ class LibraryStore(
                         _progress.update { run ->
                             if (run?.token != token) run else run.copy(step = CopyStep.Build, fraction = readIntoMemoryFraction(CopyStep.Build, 0, null))
                         }
-                        scan to LibraryIndex.of(library)
+                        scan to prepared(LibraryIndex.of(library))
                     }
                     seenScan = scan
                     lookedAt = clock()
@@ -333,7 +340,7 @@ class LibraryStore(
     // replaced it meanwhile.
     private fun putIn(songs: List<Song>, albums: List<Album>) {
         val now = state.value as? LibraryState.Ready ?: return
-        val next = now.index.takingIn(songs, albums)
+        val next = prepared(now.index.takingIn(songs, albums))
         if (next !== now.index) _state.compareAndSet(now, LibraryState.Ready(next))
     }
 
@@ -356,7 +363,7 @@ class LibraryStore(
                     }
                 }
                 if (!changed) return@withLock
-                val next = LibraryIndex(updatedSongs, now.index.albums, now.index.artists)
+                val next = prepared(LibraryIndex(updatedSongs, now.index.albums, now.index.artists))
                 _state.compareAndSet(now, LibraryState.Ready(next))
             }
         }

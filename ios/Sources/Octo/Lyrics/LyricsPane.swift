@@ -67,7 +67,7 @@ struct LyricsPane: View {
         case .found(let trackId, let lyrics):
             let look = settings.lyricsLook
             let flowing = lyrics.synced && !lyrics.instrumental && look.style == .flowing
-            let songOffset = timing.offset(trackId)
+            let songOffset = timing.offset(trackId) - player.trimStartMs
             let outputOffset = LyricsOutput.viewOffset(refreshHz: refreshHz)
             // Bled first, then faded, so the fade covers the overhang too.
             FadedEdges {

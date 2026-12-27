@@ -317,6 +317,8 @@ class Streams internal constructor(
 
     private fun networkFactory(): DataSource.Factory = DefaultDataSource.Factory(context, OkHttpDataSource.Factory(bytes))
 
+    internal fun previewFactory() = DefaultMediaSourceFactory(networkFactory(), extractors())
+
     // The same, with every request marked as an offline copy. The server's
     // own addresses are told so (X-Octo-Purpose), and an Octo server does
     // not count it as playing; no other host hears of it.

@@ -237,6 +237,10 @@ struct TrackRow: View {
                         .font(.octoBodySmall)
                         .foregroundStyle(OctoColor.textPrimary)
                         .lineLimit(songRowTextLines(accessibilitySize: stacksTail))
+                    if player.trims[track.id] != nil {
+                        Image(systemName: "scissors").font(.caption2).foregroundStyle(.secondary).padding(.leading, 6)
+                            .accessibilityLabel("Trimmed for you")
+                    }
                     if track.explicit == true {
                         ExplicitMark().padding(.leading, 6).layoutPriority(1)
                     }
@@ -267,7 +271,7 @@ struct TrackRow: View {
     private var sourceAndLength: some View {
         SourceAndLength(
             track: track,
-            lengthMs: shownLengthMs(track.durationMs, learnedMs: player.learnedLengths[track.id].map(Int64.init)),
+            lengthMs: player.trims[track.id].map { Int64($0.length) } ?? shownLengthMs(track.durationMs, learnedMs: player.learnedLengths[track.id].map(Int64.init)),
             marked: !ownership,
             showGlobalPlays: session.globalPlays,
             globalPlayCount: session.globalPlays ? globalPlays.count(for: track) : nil,
@@ -484,6 +488,9 @@ struct SongRow: View {
                             .font(.octoBodySmall)
                             .foregroundStyle(OctoColor.textPrimary)
                             .lineLimit(songRowTextLines(accessibilitySize: stacksTail))
+                        if player.trims[shown.id] != nil {
+                            Image(systemName: "scissors").font(.caption2).foregroundStyle(.secondary).accessibilityLabel("Trimmed for you")
+                        }
                         if shown.explicitStatus == "explicit" { ExplicitMark().layoutPriority(1) }
                     }
                     let words = describe?(shown) ?? subtitle ?? songSubtitle(shown)
@@ -550,7 +557,7 @@ struct SongRow: View {
             .map(Int64.init)
         return SourceAndLength(
             track: actions.state.provisional(shown),
-            lengthMs: shownLengthMs(listedMs, learnedMs: learned),
+            lengthMs: player.trims[shown.id].map { Int64($0.length) } ?? shownLengthMs(listedMs, learnedMs: learned),
             marked: !ownership,
             showGlobalPlays: session.globalPlays,
             globalPlayCount: session.globalPlays ? globalPlays.count(for: shown) : nil,
